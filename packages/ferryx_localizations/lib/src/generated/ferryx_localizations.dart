@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:material_ui/material_ui.dart' show GlobalMaterialLocalizations;
 import 'package:intl/intl.dart' as intl;
 
 import 'ferryx_localizations_en.dart';
@@ -78,8 +78,7 @@ abstract class FerryxLocalizations {
   /// delegates.
   ///
   /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
-  /// and GlobalWidgetsLocalizations.delegate.
+  /// GlobalMaterialLocalizations.delegates.
   ///
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
@@ -87,9 +86,7 @@ abstract class FerryxLocalizations {
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
         delegate,
-        GlobalMaterialLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
       ];
 
   /// A list of this localizations delegate's supported locales.
@@ -755,7 +752,7 @@ abstract class FerryxLocalizations {
   /// No description provided for @panelRecentThreeHours.
   ///
   /// In en, this message translates to:
-  /// **'<3h'**
+  /// **'1–3h'**
   String get panelRecentThreeHours;
 
   /// No description provided for @panelRecentAdded.
@@ -935,13 +932,13 @@ abstract class FerryxLocalizations {
   /// No description provided for @copyDialogTitle.
   ///
   /// In en, this message translates to:
-  /// **'{count, plural, =1{Copy “{name}” to} other{Copy {count} items to}}'**
+  /// **'{count, plural, =1{Copy “{name}”} other{Copy {count} items}}'**
   String copyDialogTitle(int count, String name);
 
   /// No description provided for @moveDialogTitle.
   ///
   /// In en, this message translates to:
-  /// **'{count, plural, =1{Move “{name}” to} other{Move {count} items to}}'**
+  /// **'{count, plural, =1{Move “{name}”} other{Move {count} items}}'**
   String moveDialogTitle(int count, String name);
 
   /// No description provided for @copyAsTitle.
@@ -1927,6 +1924,96 @@ abstract class FerryxLocalizations {
   /// In en, this message translates to:
   /// **'Not available inside an archive'**
   String get noticeNotInArchive;
+
+  /// No description provided for @noticeFilesCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Copied {count} to the clipboard'**
+  String noticeFilesCopied(int count);
+
+  /// No description provided for @transferSource.
+  ///
+  /// In en, this message translates to:
+  /// **'From {folder}'**
+  String transferSource(String folder);
+
+  /// No description provided for @transferCopy.
+  ///
+  /// In en, this message translates to:
+  /// **'Start copying'**
+  String get transferCopy;
+
+  /// No description provided for @transferMove.
+  ///
+  /// In en, this message translates to:
+  /// **'Start moving'**
+  String get transferMove;
+
+  /// No description provided for @copyOverwriteOlderNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'Older files will be replaced without asking.'**
+  String get copyOverwriteOlderNotice;
+
+  /// No description provided for @operationDetails.
+  ///
+  /// In en, this message translates to:
+  /// **'Operation details'**
+  String get operationDetails;
+
+  /// No description provided for @copyDetails.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy details'**
+  String get copyDetails;
+
+  /// No description provided for @noticeInvalidPaths.
+  ///
+  /// In en, this message translates to:
+  /// **'Check every path in the clipboard. No files were transferred.'**
+  String get noticeInvalidPaths;
+
+  /// No description provided for @dupesChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'Files changed or could not be verified. Nothing was moved. Scanning again…'**
+  String get dupesChanged;
+
+  /// No description provided for @dupesRetry.
+  ///
+  /// In en, this message translates to:
+  /// **'Trash operation incomplete. Scanning again…'**
+  String get dupesRetry;
+
+  /// No description provided for @dupesTrashing.
+  ///
+  /// In en, this message translates to:
+  /// **'Moving to Trash…'**
+  String get dupesTrashing;
+
+  /// No description provided for @flatSkipped.
+  ///
+  /// In en, this message translates to:
+  /// **'Skipped {count}'**
+  String flatSkipped(int count);
+
+  /// No description provided for @opsAll.
+  ///
+  /// In en, this message translates to:
+  /// **'All operations ({count})'**
+  String opsAll(int count);
+
+  /// No description provided for @syncVisibleOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'Only visible rows will be synchronized'**
+  String get syncVisibleOnly;
+
+  /// No description provided for @copyOverwriteNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'Existing files will be replaced without asking.'**
+  String get copyOverwriteNotice;
 
   /// No description provided for @noticeClipboardEmpty.
   ///
@@ -3167,7 +3254,7 @@ abstract class FerryxLocalizations {
   /// No description provided for @editorInTerminal.
   ///
   /// In en, this message translates to:
-  /// **'Run in a terminal'**
+  /// **'Run in terminal (unavailable)'**
   String get editorInTerminal;
 
   /// No description provided for @editorsEmpty.
@@ -3197,7 +3284,7 @@ abstract class FerryxLocalizations {
   /// No description provided for @toolsIntro.
   ///
   /// In en, this message translates to:
-  /// **'Tools run a program with the panels’ items as arguments: %p the focused path, %f its name, %r the panel’s folder, %P every selected path, %-… the other panel’s.'**
+  /// **'You can save tool settings here. Launching tools is unavailable in this version.'**
   String get toolsIntro;
 
   /// No description provided for @toolTitle.
@@ -3221,7 +3308,7 @@ abstract class FerryxLocalizations {
   /// No description provided for @toolInTerminal.
   ///
   /// In en, this message translates to:
-  /// **'Run in a terminal'**
+  /// **'Run in terminal (unavailable)'**
   String get toolInTerminal;
 
   /// No description provided for @toolsEmpty.

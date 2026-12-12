@@ -23,6 +23,11 @@ abstract class PlatformServices {
 
   PlatformCapabilities get capabilities;
 
+  Future<void> writeFilePaths(List<String> paths);
+
+  /// Null means no files were offered. An invalid file list must not fall back to text.
+  Future<List<String>?> readFilePaths();
+
   /// Whether the keyboard layout types Latin letters (U.S., German) rather
   /// than another script (Russian, Greek), whose chords are found by the
   /// keys' places (`ChordLayout` in packages/shortcuts). Always `true`

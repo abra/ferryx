@@ -1,6 +1,7 @@
 import 'package:equatable/equatable.dart';
 import 'package:meta/meta.dart';
 
+import 'exceptions.dart';
 import 'file_entry.dart';
 import 'listing.dart';
 
@@ -33,6 +34,8 @@ class FlatBatch extends Equatable {
     this.done = false,
     this.count = 0,
     this.capped = false,
+    this.skipped = 0,
+    this.error,
   });
 
   final int generation;
@@ -48,7 +51,17 @@ class FlatBatch extends Equatable {
 
   /// The walk stopped at its cap; the tree holds more.
   final bool capped;
+  final int skipped;
+  final FerryxException? error;
 
   @override
-  List<Object?> get props => [generation, entries, done, count, capped];
+  List<Object?> get props => [
+    generation,
+    entries,
+    done,
+    count,
+    capped,
+    skipped,
+    error,
+  ];
 }

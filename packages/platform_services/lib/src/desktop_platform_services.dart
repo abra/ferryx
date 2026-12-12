@@ -7,13 +7,16 @@ import 'monospace_fonts.dart';
 import 'platform_capabilities.dart';
 import 'platform_services.dart';
 import 'quick_look.dart';
+import 'system_file_clipboard.dart';
 import 'system_file_drags.dart';
 
 /// Windows and Linux: Quick Look and the share picker are not supported
 /// (their commands are hidden, so these calls never come; they do nothing
 /// if they do); files are dragged through the desktop's own session, as on
 /// macOS. The font catalog is supplied by each runner's method channel.
-class DesktopPlatformServices implements PlatformServices {
+class DesktopPlatformServices
+    with SystemFileClipboard
+    implements PlatformServices {
   DesktopPlatformServices({SystemFileDrags? drags, MethodChannel? channel})
     : _drags = drags ?? SystemFileDrags(),
       _channel = channel ?? const MethodChannel('ferryx/platform');

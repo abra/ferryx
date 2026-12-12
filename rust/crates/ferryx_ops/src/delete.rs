@@ -28,9 +28,14 @@ fn expected(request: &OpRequest, index: usize) -> Option<&str> {
 
 fn still_selected(ctx: &OpContext, path: &Path, expected: Option<&str>) -> bool {
     let Some(expected) = expected else { return true };
-    let message = match FileIdentity::of(path) {
-        Ok(id) if id.token() == expected => return true,
-        Ok(_) => format!("{} was replaced after it was selected for deletion", path.display()),
+    let actual = if expected.starts_with("v:") {
+        FileIdentity::file_version(path)
+    } else {
+        FileIdentity::of(path).map(FileIdentity::token)
+    };
+    let message = match actual {
+        Ok(token) if token == expected => return true,
+        Ok(_) => format!("{} changed after it was selected for deletion", path.display()),
         Err(error) => VfsError::io(&error, path).message,
     };
     ctx.record_error(path, message);
@@ -177,6 +182,27 @@ mod tests {
             assert_eq!(ctx.snapshot().errors.len(), 1);
             assert!(ctx.recorded().is_empty());
         }
+    }
+
+    #[test]
+    fn skips_a_duplicate_edited_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("item");
+        fs::write(&source, b"original").unwrap();
+        let version = FileIdentity::file_version(&source).unwrap();
+        fs::write(&source, b"edited").unwrap();
+        let req = OpRequest {
+            kind: OpKind::Trash,
+            sources: vec![source.clone()],
+            archive: None,
+            destination: None,
+            new_name: None,
+            options: OpOptions { source_identities: Some(vec![version]), ..Default::default() },
+        };
+        let ctx = OpContext::detached(&req);
+        run(&ctx, &req).unwrap();
+        assert_eq!(fs::read(source).unwrap(), b"edited");
+        assert_eq!(ctx.snapshot().errors.len(), 1);
     }
 
     #[test]

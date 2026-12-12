@@ -24,6 +24,16 @@ class FakePlatformServices implements PlatformServices {
   @override
   final PlatformCapabilities capabilities;
 
+  List<String>? clipboardFiles;
+
+  @override
+  Future<void> writeFilePaths(List<String> paths) async {
+    clipboardFiles = List.unmodifiable(paths);
+  }
+
+  @override
+  Future<List<String>?> readFilePaths() async => clipboardFiles;
+
   /// The installed families a settings screen can offer.
   List<String> fontFamilies;
 

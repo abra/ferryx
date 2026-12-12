@@ -1,3 +1,6 @@
+import 'package:component_library/component_library.dart';
+import 'package:ferryx_localizations/ferryx_localizations.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:domain_models/domain_models.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -45,6 +48,59 @@ void main() {
       answers: [Answer.overwrite, Answer.skip, Answer.keepBoth, Answer.abort],
     ),
   );
+
+  testWidgets('overflow opens a live list and reveals every error path', (
+    tester,
+  ) async {
+    await h.pump(tester);
+    final en = lookupFerryxLocalizations(const Locale('en'));
+    for (var id = 1; id <= 5; id++) {
+      h.progress.add(
+        OperationProgress(
+          id: id,
+          kind: OpKind.copy,
+          state: OpState.doneWithErrors,
+          errors: [
+            OperationError(path: '/from/first$id', message: 'failed'),
+            OperationError(path: '/from/second$id', message: 'unreadable'),
+          ],
+        ),
+      );
+    }
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text(en.opsAll(5)));
+    await tester.tap(find.text(en.opsAll(5)));
+    await tester.pumpAndSettle();
+    expect(find.text(en.operationsTitle), findsOneWidget);
+    final info = find.descendant(
+      of: find.byType(AppDialog),
+      matching: find.byWidgetPredicate(
+        (w) => w is AppIconButton && w.tooltip == en.operationDetails,
+      ),
+    );
+    await tester.tap(info.first);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('/from/second5'), findsOneWidget);
+    expect(find.text(en.copyDetails), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    h.progress.add(
+      const OperationProgress(
+        id: 6,
+        kind: OpKind.move,
+        state: OpState.doneWithErrors,
+        errors: [OperationError(path: '/six', message: 'updated')],
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byType(AppDialog),
+        matching: find.textContaining('updated'),
+      ),
+      findsOneWidget,
+    );
+  });
 
   testWidgets('a second operation\'s question 1 is asked too', (tester) async {
     await h.pump(tester);

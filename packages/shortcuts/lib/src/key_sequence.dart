@@ -1,3 +1,4 @@
+import 'package:clock/clock.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -9,16 +10,17 @@ abstract final class KeySequenceState {
   static const timeout = Duration(seconds: 1);
 
   static LogicalKeyboardKey? _pending;
-  static DateTime _armedAt = DateTime.fromMillisecondsSinceEpoch(0);
+  static late DateTime _expires;
   static final _changes = _Changes();
 
   static LogicalKeyboardKey? get pending =>
-      DateTime.now().difference(_armedAt) <= timeout ? _pending : null;
+      remaining > Duration.zero ? _pending : null;
 
   /// How long the armed prefix has left before it lapses.
   static Duration get remaining {
-    final left = timeout - DateTime.now().difference(_armedAt);
-    return _pending == null || left.isNegative ? Duration.zero : left;
+    if (_pending == null) return Duration.zero;
+    final left = _expires.difference(clock.now());
+    return left.isNegative ? Duration.zero : left;
   }
 
   /// Notifies on every arm and clear, so a view can show what may follow
@@ -29,7 +31,7 @@ abstract final class KeySequenceState {
 
   static void arm(LogicalKeyboardKey key) {
     _pending = key;
-    _armedAt = DateTime.now();
+    _expires = clock.now().add(timeout);
     _changes.changed();
   }
 

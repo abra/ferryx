@@ -2008,23 +2008,30 @@ and asks the user to retry after checking storage.
   by other programs only on ⌘R.
 - Scroll-only keys (⌥Home, ⌥End, ⌥PgUp, ⌥PgDn) move the cursor as the plain
   keys do.
-- The clipboard carries paths as text (⌘C / ⌘V / ⌥⌘V). An archive's
-  members drag only within the window (no file promises to other
-  applications yet). On Windows a drop follows the volumes, not Ctrl and
-  Shift, which super_drag_and_drop does not report; Quick Look and Share
-  are macOS's alone.
-- External editors and tools run through the desktop (`open -a`), not
-  in the integrated terminal, even those marked "in terminal".
-- CI is configured to check, build and launch the app on Windows and Linux
-  on pull requests, pushes to `ci/**`, and manual dispatch. There is no
-  macOS CI job; macOS is used day to day. The macOS app is signed ad hoc,
-  not notarised.
+- Local Copy writes file URIs through `PlatformServices`. Copy Names and
+  Copy Full Paths write text. Paste checks the entire list before submitting
+  a job. Archive members drag only within the window. Windows drops follow
+  the volumes because the drag plugin omits Ctrl and Shift. Quick Look and
+  Share are macOS-only.
+- Editors launch through the desktop. External tool configuration is saved.
+  Tool launch and terminal execution are unavailable.
+- CI checks the Windows and Linux builds. The `macos-release` job builds
+  and launches the universal macOS app and checks packaged previews.
+  The app is signed ad hoc and has no notarisation.
 - Undo cannot bring back what was overwritten (it is reported, and left
   as it is) or deleted for good; the journal lives as long as the app.
   Items Ferryx trashes on macOS have no Finder Put Back.
-- Compare Folders pairs names in Dart without Unicode normalization (a
-  composed and a decomposed name differ there; Synchronize Folders folds
-  them). Hard links are folded into one file by inode on Unix only.
+- Hard links are folded into one file by inode on Unix only.
+
+Compare Folders and Synchronize Folders pair literal names first. The panel
+uses the core's comparison keys for non-ASCII names. Both paths only match
+remaining keys that are unique on each side and keep the actual filenames.
+
+Duplicate groups carry opaque file versions derived from identity, length
+and modification time. Before trashing, the dialog checks every file in
+each affected group, including retained copies. The operation checks selected
+versions again at the trash step. The dialog removes rows on success and
+reruns the original query on a partial result or cancellation.
 
 ## Named workspaces, search tabs, comparison and thumbnails
 

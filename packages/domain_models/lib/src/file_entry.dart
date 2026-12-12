@@ -1,6 +1,8 @@
 import 'package:equatable/equatable.dart';
 import 'package:meta/meta.dart';
 
+import 'location.dart';
+
 import 'tags.dart';
 
 enum EntryKind { file, directory, symlink, other }
@@ -89,10 +91,9 @@ class FileEntry extends Equatable {
       : name.substring(0, name.length - extension.length - 1);
 
   /// The folder of a path on disk, as the row's parent.
-  String get parentPath {
-    final slash = path.lastIndexOf('/');
-    return slash <= 0 ? '/' : path.substring(0, slash);
-  }
+  String get parentPath =>
+      Location.native(path).parent?.path ??
+      (localPaths(path).isAbsolute(path) ? path : '/');
 
   /// `rwxr-xr-x`, from the mode's permission bits.
   String get permissionsText {

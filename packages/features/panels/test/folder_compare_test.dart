@@ -166,6 +166,28 @@ void main() {
   });
 
   group('pairByName', () {
+    test(
+      'canonical keys preserve exact pairs and ambiguous names stay separate',
+      () {
+        final pairs = pairByName(
+          [file('é'), file('Å')],
+          [file('e\u0301'), file('é'), file('A\u030A')],
+          caseSensitive: true,
+          unicodeKeys: const {'e\u0301': 'é', 'A\u030A': 'Å'},
+        );
+        expect(pairs.first.$2!.name, 'é');
+        expect(pairs[1].$2!.name, 'A\u030A');
+        expect(pairs.last.$1, isNull);
+        expect(
+          pairByName(
+            [file('aA'), file('Aa')],
+            [file('AA')],
+            caseSensitive: false,
+          ),
+          hasLength(3),
+        );
+      },
+    );
     test('keeps each entry once, the unpaired at the end', () {
       final pairs = pairByName(
         [file('a'), file('B'), file('c')],

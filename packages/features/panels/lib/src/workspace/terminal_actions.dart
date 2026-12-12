@@ -500,7 +500,7 @@ class _PanelsAndTerminal extends StatelessWidget {
             key: const ValueKey('operations'),
             right: AppSpacing.md,
             bottom: AppSpacing.md + AppStatusBar.heightOf(context) + under,
-            child: cards!,
+            child: RepaintBoundary(child: cards!),
           ),
       ],
     );

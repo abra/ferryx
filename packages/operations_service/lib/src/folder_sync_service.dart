@@ -24,6 +24,13 @@ class FolderSyncService {
     if (view != null) _updates.add(rust.compareUpdateFromView(view));
   }
 
+  Future<List<String>> comparisonKeys(
+    List<String> names, {
+    required bool caseSensitive,
+  }) => rust.FerryxBackend.guard(
+    () => rust.comparisonKeys(names: names, caseSensitive: caseSensitive),
+  );
+
   /// Starts comparing two folder trees; answers the task's id.
   Future<int> compare(FolderCompareRequest request) => rust.FerryxBackend.guard(
     () => rust.startFolderCompare(

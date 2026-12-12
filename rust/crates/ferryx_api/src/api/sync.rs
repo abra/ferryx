@@ -17,6 +17,11 @@ use crate::api::types::{AppEvent, AppEventKind};
 use crate::app;
 use crate::tasks::{self, Pacer};
 
+/// Uses the same name keys as the recursive comparison.
+pub fn comparison_keys(names: Vec<String>, case_sensitive: bool) -> Vec<String> {
+    names.iter().map(|name| ops_sync::comparison_key(name, case_sensitive)).collect()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FolderCompareRequestView {
     pub left: String,

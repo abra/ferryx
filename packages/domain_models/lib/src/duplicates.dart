@@ -1,6 +1,8 @@
 import 'package:equatable/equatable.dart';
 import 'package:meta/meta.dart';
 
+import 'location.dart';
+
 /// Find files with the same contents under [roots].
 @immutable
 class DuplicatesRequest extends Equatable {
@@ -37,23 +39,20 @@ enum DuplicatesPhase {
 
 @immutable
 class DuplicateFile extends Equatable {
-  const DuplicateFile({required this.path, this.modified});
+  const DuplicateFile({required this.path, this.modified, this.version});
 
   final String path;
   final DateTime? modified;
+  final String? version;
 
-  String get name {
-    final slash = path.lastIndexOf('/');
-    return slash < 0 ? path : path.substring(slash + 1);
-  }
+  String get name => localPaths(path).basename(path);
 
-  String get parentPath {
-    final slash = path.lastIndexOf('/');
-    return slash <= 0 ? '/' : path.substring(0, slash);
-  }
+  String get parentPath =>
+      Location.native(path).parent?.path ??
+      (localPaths(path).isAbsolute(path) ? path : '/');
 
   @override
-  List<Object?> get props => [path, modified];
+  List<Object?> get props => [path, modified, version];
 }
 
 /// Files with the same contents.

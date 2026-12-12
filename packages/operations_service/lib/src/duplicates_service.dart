@@ -26,6 +26,15 @@ class DuplicatesService {
     () => rust.startDuplicates(request: rust.duplicatesRequestToView(request)),
   );
 
+  Future<bool> unchanged(List<DuplicateFile> files) => rust.FerryxBackend.guard(
+    () => rust.duplicatesUnchanged(
+      files: [
+        for (final file in files)
+          rust.DuplicateFileView(path: file.path, version: file.version),
+      ],
+    ),
+  );
+
   Future<void> cancel(int taskId) =>
       rust.FerryxBackend.guard(() => rust.cancelDuplicates(taskId: taskId));
 

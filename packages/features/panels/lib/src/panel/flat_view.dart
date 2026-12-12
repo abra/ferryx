@@ -18,6 +18,7 @@ class FlatView extends Equatable {
     this.refreshing = false,
     this.count = 0,
     this.capped = false,
+    this.skipped = 0,
     this.walked = const [],
     this.pending = const [],
     this.again = false,
@@ -37,6 +38,7 @@ class FlatView extends Equatable {
 
   /// The walk stopped at its cap; the tree holds more.
   final bool capped;
+  final int skipped;
 
   /// The rows in the order the walk sent them: the core answers a sort
   /// as indices into this list.
@@ -66,6 +68,7 @@ class FlatView extends Equatable {
     refreshing: refreshing ?? this.refreshing,
     count: count ?? this.count,
     capped: capped ?? this.capped,
+    skipped: skipped,
     walked: walked ?? this.walked,
     pending: pending ?? this.pending,
     again: again ?? this.again,
@@ -78,6 +81,7 @@ class FlatView extends Equatable {
     refreshing,
     count,
     capped,
+    skipped,
     walked,
     pending,
     again,

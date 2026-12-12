@@ -256,6 +256,7 @@ class WorkspaceHarness {
     AppPlatformStyle style = AppPlatformStyle.macos,
     WindowDecor decor = WindowDecor.none,
     Map<AppCommand, VoidCallback> commandHandlers = const {},
+    FindService? find,
     WorkspacePreview? preview,
     WorkspaceTerminal? terminal,
     ArchiverDiscovery? loadArchivers,
@@ -299,6 +300,7 @@ class WorkspaceHarness {
         ),
         home: WorkspaceScreen(
           files: files,
+          find: find,
           operations: operations,
           rename: rename,
           preferences: preferences,
@@ -369,7 +371,12 @@ class WorkspaceHarness {
     for (final modifier in held.reversed) {
       await tester.sendKeyUpEvent(modifier, platform: 'macos');
     }
-    await settle(tester);
+    // Waiting a full second between keys would expire the Vim prefix.
+    if (KeySequenceState.pending != null) {
+      await tester.pump(const Duration(milliseconds: 50));
+    } else {
+      await settle(tester);
+    }
   }
 
   /// Lets routes and notices finish moving, within a bound: a caret

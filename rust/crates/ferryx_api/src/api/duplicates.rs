@@ -30,6 +30,7 @@ pub enum DuplicatesPhaseView {
 pub struct DuplicateFileView {
     pub path: String,
     pub modified_ms: Option<i64>,
+    pub version: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,10 +81,23 @@ fn group_view(group: DuplicateGroup) -> Option<DuplicateGroupView> {
         .files
         .into_iter()
         .filter_map(|f| {
-            Some(DuplicateFileView { path: f.path.to_str()?.to_owned(), modified_ms: f.modified_ms })
+            Some(DuplicateFileView {
+                path: f.path.to_str()?.to_owned(),
+                modified_ms: f.modified_ms,
+                version: f.version,
+            })
         })
         .collect();
     (files.len() > 1).then_some(DuplicateGroupView { size: group.size as i64, files })
+}
+
+/// Check the retained copies too, before sending any of a group to trash.
+pub fn duplicates_unchanged(files: Vec<DuplicateFileView>) -> bool {
+    files.iter().all(|file| {
+        let Some(version) = &file.version else { return false };
+        ferryx_ops::identity::FileIdentity::file_version(std::path::Path::new(&file.path))
+            .is_ok_and(|current| current == *version)
+    })
 }
 
 /// Starts the search and answers its id.

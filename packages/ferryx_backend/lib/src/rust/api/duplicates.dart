@@ -8,7 +8,13 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `emit`, `empty`, `group_view`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+
+/// Check the retained copies too, before sending any of a group to trash.
+Future<bool> duplicatesUnchanged({required List<DuplicateFileView> files}) =>
+    FerryxRustLib.instance.api.crateApiDuplicatesDuplicatesUnchanged(
+      files: files,
+    );
 
 /// Starts the search and answers its id.
 Future<PlatformInt64> startDuplicates({
@@ -25,14 +31,16 @@ Future<void> cancelDuplicates({required PlatformInt64 taskId}) => FerryxRustLib
 class DuplicateFileView {
   final String path;
   final PlatformInt64? modifiedMs;
+  final String? version;
 
   const DuplicateFileView({
     required this.path,
     this.modifiedMs,
+    this.version,
   });
 
   @override
-  int get hashCode => path.hashCode ^ modifiedMs.hashCode;
+  int get hashCode => path.hashCode ^ modifiedMs.hashCode ^ version.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -40,7 +48,8 @@ class DuplicateFileView {
       other is DuplicateFileView &&
           runtimeType == other.runtimeType &&
           path == other.path &&
-          modifiedMs == other.modifiedMs;
+          modifiedMs == other.modifiedMs &&
+          version == other.version;
 }
 
 class DuplicateGroupView {

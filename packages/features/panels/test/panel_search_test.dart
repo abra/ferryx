@@ -223,6 +223,51 @@ void main() {
     },
   );
 
+  test(
+    'progress, repeated hits and new batches keep rows and manual scroll',
+    () async {
+      await panel.newSearchTab(request);
+      final first = hit('/root/a/x.txt');
+      updates.add(FindUpdate(findId: 1, hits: [first]));
+      await settle();
+      final before = panel.state.active!;
+      panel.toggleSelectionAt(0);
+      updates.add(const FindUpdate(findId: 1, scanned: 200));
+      updates.add(FindUpdate(findId: 1, hits: [first], scanned: 300));
+      await settle();
+      expect(panel.state.active!.rows, same(before.rows));
+      expect(panel.state.active!.search!.scanned, 300);
+      updates.add(FindUpdate(findId: 1, hits: [hit('/root/b/x.txt')]));
+      await settle();
+      final after = panel.state.active!;
+      expect(after.scrollRequest, before.scrollRequest);
+      expect(after.rows.first, same(before.rows.first));
+      expect(after.selected, {'a/x.txt'});
+      expect(before.rows, hasLength(1));
+      when(() => find.order(any(), any())).thenAnswer((_) async => [1, 0]);
+      updates.add(const FindUpdate(findId: 1, done: true));
+      await settle();
+      final sorted = panel.state.active!;
+      expect(sorted.rows.last, same(before.rows.first));
+      expect(sorted.cursor, 1);
+      expect(sorted.selected, after.selected);
+    },
+  );
+
+  test(
+    'finishing without moving the cursor leaves manual scrolling alone',
+    () async {
+      await panel.newSearchTab(request);
+      updates.add(FindUpdate(findId: 1, hits: [hit('/root/a.txt')]));
+      await settle();
+      final before = panel.state.active!;
+      when(() => find.order(any(), any())).thenAnswer((_) async => [0]);
+      updates.add(const FindUpdate(findId: 1, done: true));
+      await settle();
+      expect(panel.state.active!.scrollRequest, before.scrollRequest);
+    },
+  );
+
   test('an old sort cannot replace results from a newer query', () async {
     final sorting = Completer<List<int>>();
     when(() => find.order(any(), any())).thenAnswer((_) => sorting.future);

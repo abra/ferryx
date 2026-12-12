@@ -11,7 +11,6 @@ import 'inline_rename.dart';
 import 'brief_column_offsets.dart';
 import 'panel_row.dart';
 import 'panel_state.dart';
-import 'recent_entries.dart';
 import 'rows_header.dart';
 import 'rows_list.dart';
 
@@ -236,135 +235,150 @@ class _RowsBriefState extends State<RowsBrief> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final height = panelRowHeight(context);
-    final active = widget.active && AppFocusArea.activeOf(context);
-    final sort = widget.tab.sort;
-    return Column(
-      children: [
-        RowsHeader(
-          columns: const [],
-          widths: const [],
-          sort: sort,
-          onSort: widget.onSort,
-          height: height,
-          nameField: sort.field,
-          nameLabel: context.l10n.columnLabel(
-            ListColumn.values.byName(sort.field.name),
+  Widget build(BuildContext context) => RowViewport(
+    tab: widget.tab,
+    active: widget.active && AppFocusArea.activeOf(context),
+    dropRow: widget.dropRow,
+    configuration: (
+      widget.layout,
+      widget.callbacks,
+      widget.cursorKey,
+      widget.rename.caret,
+      widget.rename.shortcutMap,
+    ),
+    child: _viewport,
+  );
+
+  late final _viewport = Builder(
+    builder: (context) {
+      RowViewport.watchLayout(context);
+      final height = panelRowHeight(context);
+      final sort = widget.tab.sort;
+      return Column(
+        children: [
+          RowsHeader(
+            columns: const [],
+            widths: const [],
+            sort: sort,
+            onSort: (field) => widget.onSort(field),
+            height: height,
+            nameField: sort.field,
+            nameLabel: context.l10n.columnLabel(
+              ListColumn.values.byName(sort.field.name),
+            ),
           ),
-        ),
-        Expanded(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final rowsPerColumn =
-                  ((constraints.maxHeight - 2 * rowsInset) / height)
-                      .floor()
-                      .clamp(
-                        1,
-                        1 << 20,
-                      );
-              final widths = _widths(
-                context,
-                constraints.maxWidth,
-                rowsPerColumn,
-              );
-              _rowsPerColumn = rowsPerColumn;
-              final layout = (constraints.biggest, rowsPerColumn);
-              if (!identical(_columnWidths, widths) || _layout != layout) {
-                _layout = layout;
-                if (!identical(_columnWidths, widths)) {
-                  _columnWidths = widths;
-                  _offsets = BriefColumnOffsets(widths);
-                  assert(() {
-                    RowsBrief.debugOffsetBuilds++;
-                    return true;
-                  }());
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final rowsPerColumn =
+                    ((constraints.maxHeight - 2 * rowsInset) / height)
+                        .floor()
+                        .clamp(
+                          1,
+                          1 << 20,
+                        );
+                final widths = _widths(
+                  context,
+                  constraints.maxWidth,
+                  rowsPerColumn,
+                );
+                _rowsPerColumn = rowsPerColumn;
+                final layout = (constraints.biggest, rowsPerColumn);
+                if (!identical(_columnWidths, widths) || _layout != layout) {
+                  _layout = layout;
+                  if (!identical(_columnWidths, widths)) {
+                    _columnWidths = widths;
+                    _offsets = BriefColumnOffsets(widths);
+                    assert(() {
+                      RowsBrief.debugOffsetBuilds++;
+                      return true;
+                    }());
+                  }
+                  _jumpNextReveal = true;
+                  _follow.schedule(_reveal);
                 }
-                _jumpNextReveal = true;
-                _follow.schedule(_reveal);
-              }
-              final visibleColumns = widths.isEmpty
-                  ? RowsBrief.fixedColumns
-                  : math.max(1, (constraints.maxWidth / widths.first).floor());
-              _visibleColumns = visibleColumns;
-              WidgetsBinding.instance.addPostFrameCallback((_) => _onScroll());
-              if (widget.tab.rows.isEmpty) {
-                return EmptyRows(read: widget.tab.listing != null);
-              }
-              final uniform = identical(widths, _fixedWidths);
-              return NotificationListener<UserScrollNotification>(
-                onNotification: _follow.onUserScroll,
-                child: AppScrollbar(
-                  controller: _scroll,
-                  child: ListView.builder(
-                    controller: _scroll,
-                    scrollDirection: Axis.horizontal,
-                    itemCount: widths.length,
-                    // The widths are known: a jump to the end lays out only
-                    // the columns it lands on, and the extent is exact.
-                    itemExtent: uniform ? widths.first : null,
-                    itemExtentBuilder: uniform
-                        ? null
-                        : (column, _) => widths[column],
-                    addRepaintBoundaries: false,
-                    itemBuilder: (context, column) {
-                      assert(() {
-                        RowsBrief.debugColumnsBuilt++;
-                        return true;
-                      }());
-                      return SizedBox(
-                        width: widths[column],
-                        child: _BriefColumn(
-                          tab: widget.tab,
-                          active: active,
-                          start: column * rowsPerColumn,
-                          count: math.min(
-                            rowsPerColumn,
-                            widget.tab.rows.length - column * rowsPerColumn,
-                          ),
-                          height: height,
-                          callbacks: widget.callbacks,
-                          rename: widget.rename,
-                          cursorKey: widget.cursorKey,
-                          dropRow: widget.dropRow,
-                          last: column == widths.length - 1,
-                        ),
+                final visibleColumns = widths.isEmpty
+                    ? RowsBrief.fixedColumns
+                    : math.max(
+                        1,
+                        (constraints.maxWidth / widths.first).floor(),
                       );
-                    },
+                _visibleColumns = visibleColumns;
+                WidgetsBinding.instance.addPostFrameCallback(
+                  (_) => _onScroll(),
+                );
+                if (widget.tab.rows.isEmpty) {
+                  return EmptyRows(read: widget.tab.listing != null);
+                }
+                final uniform = identical(widths, _fixedWidths);
+                return NotificationListener<UserScrollNotification>(
+                  onNotification: _follow.onUserScroll,
+                  child: AppScrollbar(
+                    controller: _scroll,
+                    child: ListView.builder(
+                      controller: _scroll,
+                      scrollDirection: Axis.horizontal,
+                      itemCount: widths.length,
+                      // The widths are known: a jump to the end lays out only
+                      // the columns it lands on, and the extent is exact.
+                      itemExtent: uniform ? widths.first : null,
+                      itemExtentBuilder: uniform
+                          ? null
+                          : (column, _) => widths[column],
+                      addRepaintBoundaries: false,
+                      itemBuilder: (context, column) {
+                        assert(() {
+                          RowsBrief.debugColumnsBuilt++;
+                          return true;
+                        }());
+                        return SizedBox(
+                          width: widths[column],
+                          child: _BriefColumn(
+                            tab: widget.tab,
+                            start: column * rowsPerColumn,
+                            count: math.min(
+                              rowsPerColumn,
+                              widget.tab.rows.length - column * rowsPerColumn,
+                            ),
+                            height: height,
+                            callbacks: widget.callbacks,
+                            rename: widget.rename,
+                            cursorKey: widget.cursorKey,
+                            last: column == widths.length - 1,
+                          ),
+                        );
+                      },
+                    ),
                   ),
-                ),
-              );
-            },
+                );
+              },
+            ),
           ),
-        ),
-      ],
-    );
-  }
+        ],
+      );
+    },
+  );
 }
 
 class _BriefColumn extends StatelessWidget {
   const _BriefColumn({
     required this.tab,
-    required this.active,
     required this.start,
     required this.count,
     required this.height,
     required this.callbacks,
     required this.rename,
     required this.cursorKey,
-    required this.dropRow,
     required this.last,
   });
 
   final PanelTabState tab;
-  final bool active;
   final int start;
   final int count;
   final double height;
   final RowCallbacks callbacks;
   final RenameSpec rename;
   final GlobalKey? cursorKey;
-  final String? dropRow;
   final bool last;
 
   @override
@@ -381,23 +395,25 @@ class _BriefColumn extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           for (var i = start; i < start + count; i++)
-            _BriefCell(
-              key: ValueKey(tab.rows[i].key),
-              index: i,
-              entry: tab.rows[i],
-              look: rowLookOf(
-                tab,
-                i,
-                active: active,
-                dropRow: dropRow,
-                now: RecentEntriesClock.nowOf(context),
+            RepaintBoundary(
+              // A moved cell must drop its inherited subscription to the old index.
+              key: ValueKey((i, tab.rows[i].key)),
+              child: Builder(
+                builder: (context) {
+                  final look = RowViewport.lookOf(context, i);
+                  return _BriefCell(
+                    index: i,
+                    entry: tab.rows[i],
+                    look: look,
+                    location: tab.location,
+                    renaming: tab.renaming == i,
+                    rename: rename,
+                    height: height,
+                    callbacks: callbacks,
+                    cursorKey: look.cursor ? cursorKey : null,
+                  );
+                },
               ),
-              location: tab.location,
-              renaming: tab.renaming == i,
-              rename: rename,
-              height: height,
-              callbacks: callbacks,
-              cursorKey: i == tab.cursor ? cursorKey : null,
             ),
         ],
       ),
@@ -416,7 +432,6 @@ class _BriefCell extends StatelessWidget {
     required this.callbacks,
     required this.cursorKey,
     required this.location,
-    super.key,
   });
 
   final int index;
@@ -434,7 +449,9 @@ class _BriefCell extends StatelessWidget {
     final colors = context.appColors;
     return Semantics(
       button: true,
-      selected: look.selected || look.cursor,
+      selected: look.selected,
+      focusable: true,
+      focused: look.active && look.cursor,
       label: rowSemanticsLabel(context, entry),
       child: HintTarget(
         onActivate: () => callbacks.onDoubleTap(index),

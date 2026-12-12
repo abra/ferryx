@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1442756737;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1643660798;
 
 // Section: executor
 
@@ -733,6 +733,40 @@ fn wire__crate__api__preview__close_preview_file_impl(
         },
     )
 }
+fn wire__crate__api__sync__comparison_keys_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "comparison_keys",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_names = <Vec<String>>::sse_decode(&mut deserializer);
+            let api_case_sensitive = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok =
+                        Ok::<_, ()>(crate::api::sync::comparison_keys(api_names, api_case_sensitive))?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__network__connect_server_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -1017,6 +1051,38 @@ fn wire__crate__api__archives__discover_archivers_impl(
             move |context| {
                 transform_result_sse::<_, ()>((move || {
                     let output_ok = Ok::<_, ()>(crate::api::archives::discover_archivers(api_manual))?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__duplicates__duplicates_unchanged_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "duplicates_unchanged",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_files = <Vec<crate::api::duplicates::DuplicateFileView>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>(crate::api::duplicates::duplicates_unchanged(api_files))?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -4171,7 +4237,12 @@ impl SseDecode for crate::api::duplicates::DuplicateFileView {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_path = <String>::sse_decode(deserializer);
         let mut var_modifiedMs = <Option<i64>>::sse_decode(deserializer);
-        return crate::api::duplicates::DuplicateFileView { path: var_path, modified_ms: var_modifiedMs };
+        let mut var_version = <Option<String>>::sse_decode(deserializer);
+        return crate::api::duplicates::DuplicateFileView {
+            path: var_path,
+            modified_ms: var_modifiedMs,
+            version: var_version,
+        };
     }
 }
 
@@ -4403,6 +4474,8 @@ impl SseDecode for crate::api::flat::FlatBatchView {
         let mut var_done = <bool>::sse_decode(deserializer);
         let mut var_count = <i64>::sse_decode(deserializer);
         let mut var_capped = <bool>::sse_decode(deserializer);
+        let mut var_skipped = <i64>::sse_decode(deserializer);
+        let mut var_error = <Option<crate::api::types::FerryxError>>::sse_decode(deserializer);
         return crate::api::flat::FlatBatchView {
             generation: var_generation,
             entries: var_entries,
@@ -4410,6 +4483,8 @@ impl SseDecode for crate::api::flat::FlatBatchView {
             done: var_done,
             count: var_count,
             capped: var_capped,
+            skipped: var_skipped,
+            error: var_error,
         };
     }
 }
@@ -6031,80 +6106,82 @@ fn pde_ffi_dispatcher_primary_impl(
         19 => wire__crate__api__journal__check_journal_step_impl(port, ptr, rust_vec_len, data_len),
         20 => wire__crate__api__listing__close_listing_impl(port, ptr, rust_vec_len, data_len),
         21 => wire__crate__api__preview__close_preview_file_impl(port, ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__network__connect_server_impl(port, ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__files__create_directory_impl(port, ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__files__create_file_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__files__create_hardlink_impl(port, ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__files__create_symlink_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__archives__detect_archive_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__network__disconnect_server_impl(port, ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__archives__discover_archivers_impl(port, ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__files__edit_symlink_impl(port, ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__system__eject_volume_impl(port, ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__files__extract_to_temp_impl(port, ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__files__file_size_impl(port, ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__journal__forget_journal_step_impl(port, ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__ops__forget_operation_impl(port, ptr, rust_vec_len, data_len),
-        37 => wire__crate__api__network__forget_server_password_impl(port, ptr, rust_vec_len, data_len),
-        39 => wire__crate__api__system__free_space_impl(port, ptr, rust_vec_len, data_len),
-        40 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
-        43 => wire__crate__api__journal__journal_summary_impl(port, ptr, rust_vec_len, data_len),
-        44 => wire__crate__api__ops__list_operations_impl(port, ptr, rust_vec_len, data_len),
-        46 => wire__crate__api__system__list_volumes_impl(port, ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__listing__listing_rows_impl(port, ptr, rust_vec_len, data_len),
-        48 => wire__crate__api__attrs__lookup_group_impl(port, ptr, rust_vec_len, data_len),
-        49 => wire__crate__api__attrs__lookup_user_impl(port, ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__system__open_default_impl(port, ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__flat__open_flat_listing_impl(port, ptr, rust_vec_len, data_len),
-        52 => wire__crate__api__listing__open_listing_impl(port, ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__system__open_with_impl(port, ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__ops__operation_progress_impl(port, ptr, rust_vec_len, data_len),
-        56 => wire__crate__api__ops__pause_operation_impl(port, ptr, rust_vec_len, data_len),
-        57 => wire__crate__api__listing__peek_listing_impl(port, ptr, rust_vec_len, data_len),
-        58 => wire__crate__api__preview__prepare_preview_file_impl(port, ptr, rust_vec_len, data_len),
-        59 => wire__crate__api__attrs__read_attributes_impl(port, ptr, rust_vec_len, data_len),
-        60 => wire__crate__api__files__read_file_range_impl(port, ptr, rust_vec_len, data_len),
-        61 => wire__crate__api__tags__read_listing_tags_impl(port, ptr, rust_vec_len, data_len),
-        62 => wire__crate__api__files__read_symlink_impl(port, ptr, rust_vec_len, data_len),
-        63 => wire__crate__api__listing__refresh_listing_impl(port, ptr, rust_vec_len, data_len),
-        64 => wire__crate__api__network__remote_free_name_impl(port, ptr, rust_vec_len, data_len),
-        65 => wire__crate__api__network__remote_make_file_impl(port, ptr, rust_vec_len, data_len),
-        66 => wire__crate__api__network__remote_make_folder_impl(port, ptr, rust_vec_len, data_len),
-        67 => wire__crate__api__network__remote_rename_impl(port, ptr, rust_vec_len, data_len),
-        68 => wire__crate__api__network__remote_stat_impl(port, ptr, rust_vec_len, data_len),
-        69 => wire__crate__api__network__remote_temp_folder_impl(port, ptr, rust_vec_len, data_len),
-        70 => wire__crate__api__files__rename_item_impl(port, ptr, rust_vec_len, data_len),
-        71 => wire__crate__api__text_document__render_text_document_impl(port, ptr, rust_vec_len, data_len),
-        72 => wire__crate__api__files__resolve_path_impl(port, ptr, rust_vec_len, data_len),
-        73 => wire__crate__api__listing__resort_listing_impl(port, ptr, rust_vec_len, data_len),
-        74 => wire__crate__api__ops__resume_operation_impl(port, ptr, rust_vec_len, data_len),
-        75 => wire__crate__api__system__reveal_in_file_manager_impl(port, ptr, rust_vec_len, data_len),
-        76 => wire__crate__api__checksum__save_checksum_file_impl(port, ptr, rust_vec_len, data_len),
-        78 => wire__crate__api__archives__set_archive_password_impl(port, ptr, rust_vec_len, data_len),
-        79 => wire__crate__api__tags__set_tags_impl(port, ptr, rust_vec_len, data_len),
-        80 => wire__crate__api__find__sort_find_hits_impl(port, ptr, rust_vec_len, data_len),
-        81 => wire__crate__api__flat__sort_flat_listing_impl(port, ptr, rust_vec_len, data_len),
-        83 => wire__crate__api__checksum__start_checksum_verify_impl(port, ptr, rust_vec_len, data_len),
-        84 => wire__crate__api__checksum__start_checksums_impl(port, ptr, rust_vec_len, data_len),
-        85 => wire__crate__api__archives__start_configured_zip_impl(port, ptr, rust_vec_len, data_len),
-        86 => wire__crate__api__sync__start_content_compare_impl(port, ptr, rust_vec_len, data_len),
-        87 => wire__crate__api__duplicates__start_duplicates_impl(port, ptr, rust_vec_len, data_len),
-        88 => wire__crate__api__archives__start_external_archive_impl(port, ptr, rust_vec_len, data_len),
-        89 => wire__crate__api__find__start_find_impl(port, ptr, rust_vec_len, data_len),
-        90 => wire__crate__api__sync__start_folder_compare_impl(port, ptr, rust_vec_len, data_len),
-        91 => wire__crate__api__network__start_network_operation_impl(port, ptr, rust_vec_len, data_len),
-        92 => wire__crate__api__ops__start_operation_impl(port, ptr, rust_vec_len, data_len),
-        93 => wire__crate__api__sync__start_synchronize_impl(port, ptr, rust_vec_len, data_len),
-        94 => wire__crate__api__files__stat_impl(port, ptr, rust_vec_len, data_len),
-        95 => wire__crate__api__flat__stream_flat_listing_impl(port, ptr, rust_vec_len, data_len),
-        96 => wire__crate__api__events__subscribe_events_impl(port, ptr, rust_vec_len, data_len),
-        97 => wire__crate__api__sync__take_content_differences_impl(port, ptr, rust_vec_len, data_len),
-        99 => wire__crate__api__terminal__terminal_change_directory_impl(port, ptr, rust_vec_len, data_len),
-        100 => wire__crate__api__terminal__terminal_close_impl(port, ptr, rust_vec_len, data_len),
-        102 => wire__crate__api__terminal__terminal_events_impl(port, ptr, rust_vec_len, data_len),
-        104 => wire__crate__api__terminal__terminal_start_impl(port, ptr, rust_vec_len, data_len),
-        107 => wire__crate__api__archives__validate_archiver_options_impl(port, ptr, rust_vec_len, data_len),
-        109 => wire__crate__api__journal__walk_journal_step_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__sync__comparison_keys_impl(port, ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__network__connect_server_impl(port, ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__files__create_directory_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__files__create_file_impl(port, ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__files__create_hardlink_impl(port, ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__files__create_symlink_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__archives__detect_archive_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__network__disconnect_server_impl(port, ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__archives__discover_archivers_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__duplicates__duplicates_unchanged_impl(port, ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__files__edit_symlink_impl(port, ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__system__eject_volume_impl(port, ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__files__extract_to_temp_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__files__file_size_impl(port, ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__journal__forget_journal_step_impl(port, ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__ops__forget_operation_impl(port, ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__network__forget_server_password_impl(port, ptr, rust_vec_len, data_len),
+        41 => wire__crate__api__system__free_space_impl(port, ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__journal__journal_summary_impl(port, ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__ops__list_operations_impl(port, ptr, rust_vec_len, data_len),
+        48 => wire__crate__api__system__list_volumes_impl(port, ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__listing__listing_rows_impl(port, ptr, rust_vec_len, data_len),
+        50 => wire__crate__api__attrs__lookup_group_impl(port, ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__attrs__lookup_user_impl(port, ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__system__open_default_impl(port, ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__flat__open_flat_listing_impl(port, ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__listing__open_listing_impl(port, ptr, rust_vec_len, data_len),
+        55 => wire__crate__api__system__open_with_impl(port, ptr, rust_vec_len, data_len),
+        56 => wire__crate__api__ops__operation_progress_impl(port, ptr, rust_vec_len, data_len),
+        58 => wire__crate__api__ops__pause_operation_impl(port, ptr, rust_vec_len, data_len),
+        59 => wire__crate__api__listing__peek_listing_impl(port, ptr, rust_vec_len, data_len),
+        60 => wire__crate__api__preview__prepare_preview_file_impl(port, ptr, rust_vec_len, data_len),
+        61 => wire__crate__api__attrs__read_attributes_impl(port, ptr, rust_vec_len, data_len),
+        62 => wire__crate__api__files__read_file_range_impl(port, ptr, rust_vec_len, data_len),
+        63 => wire__crate__api__tags__read_listing_tags_impl(port, ptr, rust_vec_len, data_len),
+        64 => wire__crate__api__files__read_symlink_impl(port, ptr, rust_vec_len, data_len),
+        65 => wire__crate__api__listing__refresh_listing_impl(port, ptr, rust_vec_len, data_len),
+        66 => wire__crate__api__network__remote_free_name_impl(port, ptr, rust_vec_len, data_len),
+        67 => wire__crate__api__network__remote_make_file_impl(port, ptr, rust_vec_len, data_len),
+        68 => wire__crate__api__network__remote_make_folder_impl(port, ptr, rust_vec_len, data_len),
+        69 => wire__crate__api__network__remote_rename_impl(port, ptr, rust_vec_len, data_len),
+        70 => wire__crate__api__network__remote_stat_impl(port, ptr, rust_vec_len, data_len),
+        71 => wire__crate__api__network__remote_temp_folder_impl(port, ptr, rust_vec_len, data_len),
+        72 => wire__crate__api__files__rename_item_impl(port, ptr, rust_vec_len, data_len),
+        73 => wire__crate__api__text_document__render_text_document_impl(port, ptr, rust_vec_len, data_len),
+        74 => wire__crate__api__files__resolve_path_impl(port, ptr, rust_vec_len, data_len),
+        75 => wire__crate__api__listing__resort_listing_impl(port, ptr, rust_vec_len, data_len),
+        76 => wire__crate__api__ops__resume_operation_impl(port, ptr, rust_vec_len, data_len),
+        77 => wire__crate__api__system__reveal_in_file_manager_impl(port, ptr, rust_vec_len, data_len),
+        78 => wire__crate__api__checksum__save_checksum_file_impl(port, ptr, rust_vec_len, data_len),
+        80 => wire__crate__api__archives__set_archive_password_impl(port, ptr, rust_vec_len, data_len),
+        81 => wire__crate__api__tags__set_tags_impl(port, ptr, rust_vec_len, data_len),
+        82 => wire__crate__api__find__sort_find_hits_impl(port, ptr, rust_vec_len, data_len),
+        83 => wire__crate__api__flat__sort_flat_listing_impl(port, ptr, rust_vec_len, data_len),
+        85 => wire__crate__api__checksum__start_checksum_verify_impl(port, ptr, rust_vec_len, data_len),
+        86 => wire__crate__api__checksum__start_checksums_impl(port, ptr, rust_vec_len, data_len),
+        87 => wire__crate__api__archives__start_configured_zip_impl(port, ptr, rust_vec_len, data_len),
+        88 => wire__crate__api__sync__start_content_compare_impl(port, ptr, rust_vec_len, data_len),
+        89 => wire__crate__api__duplicates__start_duplicates_impl(port, ptr, rust_vec_len, data_len),
+        90 => wire__crate__api__archives__start_external_archive_impl(port, ptr, rust_vec_len, data_len),
+        91 => wire__crate__api__find__start_find_impl(port, ptr, rust_vec_len, data_len),
+        92 => wire__crate__api__sync__start_folder_compare_impl(port, ptr, rust_vec_len, data_len),
+        93 => wire__crate__api__network__start_network_operation_impl(port, ptr, rust_vec_len, data_len),
+        94 => wire__crate__api__ops__start_operation_impl(port, ptr, rust_vec_len, data_len),
+        95 => wire__crate__api__sync__start_synchronize_impl(port, ptr, rust_vec_len, data_len),
+        96 => wire__crate__api__files__stat_impl(port, ptr, rust_vec_len, data_len),
+        97 => wire__crate__api__flat__stream_flat_listing_impl(port, ptr, rust_vec_len, data_len),
+        98 => wire__crate__api__events__subscribe_events_impl(port, ptr, rust_vec_len, data_len),
+        99 => wire__crate__api__sync__take_content_differences_impl(port, ptr, rust_vec_len, data_len),
+        101 => wire__crate__api__terminal__terminal_change_directory_impl(port, ptr, rust_vec_len, data_len),
+        102 => wire__crate__api__terminal__terminal_close_impl(port, ptr, rust_vec_len, data_len),
+        104 => wire__crate__api__terminal__terminal_events_impl(port, ptr, rust_vec_len, data_len),
+        106 => wire__crate__api__terminal__terminal_start_impl(port, ptr, rust_vec_len, data_len),
+        109 => wire__crate__api__archives__validate_archiver_options_impl(port, ptr, rust_vec_len, data_len),
+        111 => wire__crate__api__journal__walk_journal_step_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -6122,20 +6199,20 @@ fn pde_ffi_dispatcher_sync_impl(
         11 => wire__crate__api__network__cancel_connect_impl(ptr, rust_vec_len, data_len),
         16 => wire__crate__api__preview__cancel_preview_file_impl(ptr, rust_vec_len, data_len),
         17 => wire__crate__api__capabilities__capabilities_impl(ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__preview__create_preview_file_impl(ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__files__free_name_impl(ptr, rust_vec_len, data_len),
-        41 => wire__crate__api__listing__is_archive_impl(ptr, rust_vec_len, data_len),
-        42 => wire__crate__api__listing__is_directory_impl(ptr, rust_vec_len, data_len),
-        45 => wire__crate__api__network__list_servers_impl(ptr, rust_vec_len, data_len),
-        55 => wire__crate__api__network__parse_server_address_impl(ptr, rust_vec_len, data_len),
-        77 => wire__crate__api__network__server_key_impl(ptr, rust_vec_len, data_len),
-        82 => wire__crate__api__system__standard_folders_impl(ptr, rust_vec_len, data_len),
-        98 => wire__crate__api__terminal__terminal_ack_impl(ptr, rust_vec_len, data_len),
-        101 => wire__crate__api__terminal__terminal_default_shell_impl(ptr, rust_vec_len, data_len),
-        103 => wire__crate__api__terminal__terminal_resize_impl(ptr, rust_vec_len, data_len),
-        105 => wire__crate__api__terminal__terminal_state_impl(ptr, rust_vec_len, data_len),
-        106 => wire__crate__api__terminal__terminal_write_impl(ptr, rust_vec_len, data_len),
-        108 => wire__crate__api__volume_id__volume_id_impl(ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__preview__create_preview_file_impl(ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__files__free_name_impl(ptr, rust_vec_len, data_len),
+        43 => wire__crate__api__listing__is_archive_impl(ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__listing__is_directory_impl(ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__network__list_servers_impl(ptr, rust_vec_len, data_len),
+        57 => wire__crate__api__network__parse_server_address_impl(ptr, rust_vec_len, data_len),
+        79 => wire__crate__api__network__server_key_impl(ptr, rust_vec_len, data_len),
+        84 => wire__crate__api__system__standard_folders_impl(ptr, rust_vec_len, data_len),
+        100 => wire__crate__api__terminal__terminal_ack_impl(ptr, rust_vec_len, data_len),
+        103 => wire__crate__api__terminal__terminal_default_shell_impl(ptr, rust_vec_len, data_len),
+        105 => wire__crate__api__terminal__terminal_resize_impl(ptr, rust_vec_len, data_len),
+        107 => wire__crate__api__terminal__terminal_state_impl(ptr, rust_vec_len, data_len),
+        108 => wire__crate__api__terminal__terminal_write_impl(ptr, rust_vec_len, data_len),
+        110 => wire__crate__api__volume_id__volume_id_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -6783,7 +6860,12 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::sync::ContentPairView>
 // Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::duplicates::DuplicateFileView {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
-        [self.path.into_into_dart().into_dart(), self.modified_ms.into_into_dart().into_dart()].into_dart()
+        [
+            self.path.into_into_dart().into_dart(),
+            self.modified_ms.into_into_dart().into_dart(),
+            self.version.into_into_dart().into_dart(),
+        ]
+        .into_dart()
     }
 }
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
@@ -7053,6 +7135,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::flat::FlatBatchView {
             self.done.into_into_dart().into_dart(),
             self.count.into_into_dart().into_dart(),
             self.capped.into_into_dart().into_dart(),
+            self.skipped.into_into_dart().into_dart(),
+            self.error.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -8590,6 +8674,7 @@ impl SseEncode for crate::api::duplicates::DuplicateFileView {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.path, serializer);
         <Option<i64>>::sse_encode(self.modified_ms, serializer);
+        <Option<String>>::sse_encode(self.version, serializer);
     }
 }
 
@@ -8770,6 +8855,8 @@ impl SseEncode for crate::api::flat::FlatBatchView {
         <bool>::sse_encode(self.done, serializer);
         <i64>::sse_encode(self.count, serializer);
         <bool>::sse_encode(self.capped, serializer);
+        <i64>::sse_encode(self.skipped, serializer);
+        <Option<crate::api::types::FerryxError>>::sse_encode(self.error, serializer);
     }
 }
 

@@ -19,6 +19,33 @@ class WorkspaceOperationsController extends ChangeNotifier {
     }
   }
 
+  static const shownAtMost = 4;
+  final _stacks = {
+    for (final side in <PanelSide?>[null, ...PanelSide.values])
+      side: _StackChanges(),
+  };
+
+  /// The full list observes this controller. Each overlay only needs its
+  /// visible cards and the total count on its overflow button.
+  Listenable stackChanges(PanelSide? side) => _stacks[side]!;
+
+  void _changed({int? updated}) {
+    if (updated == null) {
+      for (final stack in _stacks.values) {
+        stack.refresh();
+      }
+    } else {
+      final side = _panels[updated];
+      final newer = _shownOperations.keys.where(
+        (id) => id > updated && _panels[id] == side,
+      );
+      if (newer.take(shownAtMost).length < shownAtMost) {
+        _stacks[side]!.refresh();
+      }
+    }
+    notifyListeners();
+  }
+
   final OperationsService _service;
   final Future<Answer?> Function(OperationQuestion question) _ask;
   final VoidCallback _onFinished;
@@ -47,17 +74,18 @@ class WorkspaceOperationsController extends ChangeNotifier {
   void setPanel(int id, PanelSide side) {
     if (_disposed || _panels[id] == side) return;
     _panels[id] = side;
-    notifyListeners();
+    _changed();
   }
 
   void setTitle(int id, String title) {
     if (_disposed || _operationTitles[id] == title) return;
     _operationTitles[id] = title;
-    notifyListeners();
+    _changed(updated: id);
   }
 
   void _onProgress(OperationProgress progress) {
     if (_disposed || progress.kind == OpKind.calcSizes) return;
+    final existing = _shownOperations.containsKey(progress.id);
     _shownOperations[progress.id] = progress;
     final question = progress.question;
     if (progress.state == OpState.waiting &&
@@ -79,7 +107,7 @@ class WorkspaceOperationsController extends ChangeNotifier {
         );
       }
     }
-    notifyListeners();
+    _changed(updated: existing ? progress.id : null);
   }
 
   /// Opens a waiting card's question again, unless its dialog is still open.
@@ -112,13 +140,16 @@ class WorkspaceOperationsController extends ChangeNotifier {
     _panels.remove(id);
     _askedQuestions.removeWhere((asked) => asked.$1 == id);
     if (_shownOperations.remove(id) == null) return;
-    notifyListeners();
+    _changed();
     unawaited(_service.forget(id));
   }
 
   @override
   void dispose() {
     _disposed = true;
+    for (final stack in _stacks.values) {
+      stack.dispose();
+    }
     unawaited(_progress.cancel());
     for (final timer in _dismissTimers.values) {
       timer.cancel();
@@ -131,4 +162,8 @@ class WorkspaceOperationsController extends ChangeNotifier {
     _openQuestions.clear();
     super.dispose();
   }
+}
+
+class _StackChanges extends ChangeNotifier {
+  void refresh() => notifyListeners();
 }

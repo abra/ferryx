@@ -89,7 +89,7 @@ class _ProgramDialogState extends State<_ProgramDialog> {
   late final _name = TextEditingController(text: widget.initial?.name ?? '');
   late final _path = TextEditingController(text: widget.initial?.path ?? '');
   late final _extra = TextEditingController(text: widget.initial?.extra ?? '');
-  late bool _inTerminal = widget.initial?.inTerminal ?? false;
+  late final bool _inTerminal = widget.initial?.inTerminal ?? false;
   late final _fields = Listenable.merge([_name, _path]);
 
   @override
@@ -165,7 +165,7 @@ class _ProgramDialogState extends State<_ProgramDialog> {
             AppCheckbox(
               label: labels.inTerminal,
               value: _inTerminal,
-              onChanged: (v) => setState(() => _inTerminal = v),
+              onChanged: null,
             ),
           ],
         ),

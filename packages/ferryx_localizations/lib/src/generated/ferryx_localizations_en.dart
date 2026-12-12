@@ -413,7 +413,7 @@ class FerryxLocalizationsEn extends FerryxLocalizations {
   String get panelRecentHour => '<1h';
 
   @override
-  String get panelRecentThreeHours => '<3h';
+  String get panelRecentThreeHours => '1–3h';
 
   @override
   String get panelRecentAdded => 'Added:';
@@ -510,8 +510,8 @@ class FerryxLocalizationsEn extends FerryxLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Copy $count items to',
-      one: 'Copy “$name” to',
+      other: 'Copy $count items',
+      one: 'Copy “$name”',
     );
     return '$_temp0';
   }
@@ -521,8 +521,8 @@ class FerryxLocalizationsEn extends FerryxLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Move $count items to',
-      one: 'Move “$name” to',
+      other: 'Move $count items',
+      one: 'Move “$name”',
     );
     return '$_temp0';
   }
@@ -1213,6 +1213,63 @@ class FerryxLocalizationsEn extends FerryxLocalizations {
 
   @override
   String get noticeNotInArchive => 'Not available inside an archive';
+
+  @override
+  String noticeFilesCopied(int count) {
+    return 'Copied $count to the clipboard';
+  }
+
+  @override
+  String transferSource(String folder) {
+    return 'From $folder';
+  }
+
+  @override
+  String get transferCopy => 'Start copying';
+
+  @override
+  String get transferMove => 'Start moving';
+
+  @override
+  String get copyOverwriteOlderNotice =>
+      'Older files will be replaced without asking.';
+
+  @override
+  String get operationDetails => 'Operation details';
+
+  @override
+  String get copyDetails => 'Copy details';
+
+  @override
+  String get noticeInvalidPaths =>
+      'Check every path in the clipboard. No files were transferred.';
+
+  @override
+  String get dupesChanged =>
+      'Files changed or could not be verified. Nothing was moved. Scanning again…';
+
+  @override
+  String get dupesRetry => 'Trash operation incomplete. Scanning again…';
+
+  @override
+  String get dupesTrashing => 'Moving to Trash…';
+
+  @override
+  String flatSkipped(int count) {
+    return 'Skipped $count';
+  }
+
+  @override
+  String opsAll(int count) {
+    return 'All operations ($count)';
+  }
+
+  @override
+  String get syncVisibleOnly => 'Only visible rows will be synchronized';
+
+  @override
+  String get copyOverwriteNotice =>
+      'Existing files will be replaced without asking.';
 
   @override
   String get noticeClipboardEmpty => 'The clipboard holds no paths';
@@ -1918,7 +1975,7 @@ class FerryxLocalizationsEn extends FerryxLocalizations {
   String get editorMask => 'File masks';
 
   @override
-  String get editorInTerminal => 'Run in a terminal';
+  String get editorInTerminal => 'Run in terminal (unavailable)';
 
   @override
   String get editorsEmpty => 'No editors yet';
@@ -1934,7 +1991,7 @@ class FerryxLocalizationsEn extends FerryxLocalizations {
 
   @override
   String get toolsIntro =>
-      'Tools run a program with the panels’ items as arguments: %p the focused path, %f its name, %r the panel’s folder, %P every selected path, %-… the other panel’s.';
+      'You can save tool settings here. Launching tools is unavailable in this version.';
 
   @override
   String get toolTitle => 'Title';
@@ -1946,7 +2003,7 @@ class FerryxLocalizationsEn extends FerryxLocalizations {
   String get toolParameters => 'Arguments';
 
   @override
-  String get toolInTerminal => 'Run in a terminal';
+  String get toolInTerminal => 'Run in terminal (unavailable)';
 
   @override
   String get toolsEmpty => 'No tools yet';

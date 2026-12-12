@@ -89,13 +89,10 @@ extension PanelSearchTabs on PanelCubit {
     );
     final hits = <FindHit>[];
     final seen = <String>{};
-    _searchHits[tab.id] = hits;
+    final entries = <FileEntry>[];
+    _searchHits[tab.id] = (hits: hits, entries: entries);
     var finished = false;
-    final paths = path.Context(
-      style: RegExp(r'^(?:[a-zA-Z]:[/\\]|\\\\)').hasMatch(request.root)
-          ? path.Style.windows
-          : path.Style.posix,
-    );
+    final paths = localPaths(request.root);
     final root = paths.normalize(request.root);
     late final TaskSession<FindUpdate> task;
     task = TaskSession<FindUpdate>(
@@ -146,23 +143,18 @@ extension PanelSearchTabs on PanelCubit {
           capped: capped,
           running: !(update.done || capped),
         );
-        final updated = current.copyWith(search: search);
-        _emitSearchState(
-          state.withTab(
-            at,
-            refreshing
-                ? updated
-                : _withListing(
-                    updated.copyWith(
-                      listing: Listing(
-                        location: updated.location,
-                        entries: _searchEntries(hits, root, paths),
-                        watched: false,
-                      ),
-                    ),
-                  ),
-          ),
-        );
+        var updated = current.copyWith(search: search);
+        if (hits.length != entries.length) {
+          final added = _searchEntries(hits.skip(entries.length), root, paths);
+          entries.addAll(added);
+          if (!refreshing) {
+            updated = _appendRows(updated, added, [
+              ...current.listing!.entries,
+              ...added,
+            ]);
+          }
+        }
+        _emitSearchState(state.withTab(at, updated));
         if (update.done || capped) {
           finished = true;
           if (capped && !update.done) unawaited(task.stop());
@@ -188,7 +180,7 @@ extension PanelSearchTabs on PanelCubit {
   }
 
   List<FileEntry> _searchEntries(
-    List<FindHit> hits,
+    Iterable<FindHit> hits,
     String root,
     path.Context paths,
   ) => [
@@ -226,7 +218,7 @@ extension PanelSearchTabs on PanelCubit {
     final revision = (_searchSorts[id] ?? 0) + 1;
     _searchSorts[id] = revision;
     _emitSearchState(state.withTab(at, before.copyWith(sort: sort)));
-    final snapshot = List<FindHit>.of(hits, growable: false);
+    final snapshot = List<FindHit>.of(hits.hits, growable: false);
     try {
       final order = await service.order(snapshot, sort);
       if (isClosed || _searchSorts[id] != revision) return;
@@ -249,34 +241,32 @@ extension PanelSearchTabs on PanelCubit {
           order.any((index) => index < 0 || index >= snapshot.length)) {
         throw StateError('Incomplete search order');
       }
-      final paths = path.Context(
-        style:
-            RegExp(r'^(?:[a-zA-Z]:[/\\]|\\\\)').hasMatch(current.location.path)
-            ? path.Style.windows
-            : path.Style.posix,
+      // Keep hits that arrived while the backend was sorting the snapshot.
+      final entries = [
+        for (final index in order) hits.entries[index],
+        ...hits.entries.skip(snapshot.length),
+      ];
+      final updated = current.copyWith(
+        search: current.search!.copyWith(running: finished ? false : null),
+        error: failure,
+        clearError: failure == null,
       );
-      final entries = _searchEntries(
-        [for (final index in order) snapshot[index]],
-        paths.normalize(current.location.path),
-        paths,
+      final listed = _withListing(
+        updated.copyWith(
+          listing: Listing(
+            location: current.location,
+            entries: entries,
+            watched: false,
+          ),
+        ),
       );
       _emitSearchState(
         state.withTab(
           index,
-          _withListing(
-            current.copyWith(
-              listing: Listing(
-                location: current.location,
-                entries: entries,
-                watched: false,
-              ),
-              search: current.search!.copyWith(
-                running: finished ? false : null,
-              ),
-              error: failure,
-              clearError: failure == null,
-            ),
-          ),
+          listed.cursor == current.cursor &&
+                  listed.focused?.key == current.focused?.key
+              ? listed.copyWith(scrollRequest: current.scrollRequest)
+              : listed,
         ),
       );
       if (finished && _stale.contains(id) && state.active?.id == id) {

@@ -61,6 +61,7 @@ import 'workspace_state.dart';
 import 'workspace_terminal.dart';
 import 'saved_workspace.dart';
 
+part 'clipboard_actions.dart';
 part 'interface_actions.dart';
 part 'saved_workspace_actions.dart';
 part 'native_actions.dart';
@@ -535,14 +536,26 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
       child: BlocBuilder<WorkspaceCubit, WorkspaceState>(
         builder: (context, workspace) => BlocBuilder<WorkspacePreviewCubit, WorkspacePreviewState>(
           bloc: _previewController,
+          buildWhen: (before, after) =>
+              before.source != after.source ||
+              before.fullWindow != after.fullWindow ||
+              before.startInPreview != after.startInPreview,
           builder: (context, preview) => ListenableBuilder(
             listenable: Listenable.merge([_previewFocus, _terminalScope]),
             builder: (context, _) => BlocBuilder<TerminalDockCubit, TerminalDock>(
               bloc: _dock,
-              builder: (context, dock) => PreferenceBuilder<Preferences>(
+              builder: (context, dock) => PreferenceBuilder<Record>(
                 service: widget.preferences,
-                select: (p) => p,
-                builder: (context, prefs) {
+                select: (p) => (
+                  p.panelArrangement,
+                  p.showKeyHints,
+                  p.showTabBarAlways,
+                  p.vimMode,
+                  p.quickSearchModifier,
+                  p.layouts,
+                ),
+                builder: (context, _) {
+                  final prefs = widget.preferences.current;
                   final terminal = widget.terminal;
                   final controller = _terminal;
                   final terminalShown =
@@ -550,20 +563,29 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                   final fullWindow =
                       terminalShown && dock.mode == TerminalPlace.fullWindow;
                   final previewView = preview.shown && widget.preview != null
-                      ? _WorkspacePreviewHost(
+                      ? BlocBuilder<
+                          WorkspacePreviewCubit,
+                          WorkspacePreviewState
+                        >(
                           key: _previewKey,
-                          preview: widget.preview!,
-                          view: WorkspacePreviewView(
-                            location: preview.location,
-                            focusScope: _previewFocus,
-                            fullWindow: preview.fullWindow,
-                            startInPreview: preview.startInPreview,
-                            decor: _previewDecor(prefs, preview),
-                            onClose: _closePreview,
-                            onFocusFiles: _focusPreviewFiles,
-                            onToggleFullWindow: _togglePreviewWindow,
+                          bloc: _previewController,
+                          // The outgoing viewer keeps its file while it fades out.
+                          buildWhen: (before, after) =>
+                              after.shown && before.location != after.location,
+                          builder: (context, view) => _WorkspacePreviewHost(
+                            preview: widget.preview!,
+                            view: WorkspacePreviewView(
+                              location: view.location,
+                              focusScope: _previewFocus,
+                              fullWindow: preview.fullWindow,
+                              startInPreview: preview.startInPreview,
+                              decor: _previewDecor(prefs, preview),
+                              onClose: _closePreview,
+                              onFocusFiles: _focusPreviewFiles,
+                              onToggleFullWindow: _togglePreviewWindow,
+                            ),
+                            shortcutMap: widget.shortcutMap,
                           ),
-                          shortcutMap: widget.shortcutMap,
                         )
                       : null;
                   final terminalView = terminalShown
@@ -790,52 +812,18 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                                                   : null,
                                               cards: workspace.operationsShown
                                                   ? ListenableBuilder(
-                                                      listenable: _operations,
+                                                      listenable: _operations
+                                                          .stackChanges(null),
                                                       builder: (context, _) =>
                                                           OperationsCards(
                                                             operations: _operations
                                                                 .operationsFor(
                                                                   null,
                                                                 ),
-                                                            titles: _operations
-                                                                .titles,
-                                                            onPause: (id) =>
-                                                                unawaited(
-                                                                  widget
-                                                                      .operations
-                                                                      .pause(
-                                                                        id,
-                                                                      ),
-                                                                ),
-                                                            onResume: (id) =>
-                                                                unawaited(
-                                                                  widget
-                                                                      .operations
-                                                                      .resume(
-                                                                        id,
-                                                                      ),
-                                                                ),
-                                                            onCancel: (id) =>
-                                                                unawaited(
-                                                                  widget
-                                                                      .operations
-                                                                      .cancel(
-                                                                        id,
-                                                                      ),
-                                                                ),
-                                                            onDismiss:
-                                                                _operations
-                                                                    .dismiss,
-                                                            onAnswer:
-                                                                (
-                                                                  progress,
-                                                                ) => unawaited(
-                                                                  _operations
-                                                                      .ask(
-                                                                        progress
-                                                                            .id,
-                                                                      ),
-                                                                ),
+                                                            controller:
+                                                                _operations,
+                                                            service: widget
+                                                                .operations,
                                                           ),
                                                     )
                                                   : null,
@@ -1150,6 +1138,7 @@ class _KeyHintsLine extends StatelessWidget {
           ?.findAncestorWidgetOfExactType<VimCommandLine>();
       return BlocBuilder<PanelCubit, PanelState>(
         bloc: panel,
+        buildWhen: PanelState.viewChanged,
         builder: (context, state) {
           final strip = KeyHintStrip(
             hints: shelfFocus.hasFocus
@@ -1308,6 +1297,7 @@ class _Panels extends StatelessWidget {
             leading: true,
             trailing: stacked || singleLeft,
             cubit: cubitOf(PanelSide.left),
+            opposite: cubitOf(PanelSide.right),
             focusNode: leftFocus,
             cursorKey: leftCursor,
             active: workspace.active == PanelSide.left,
@@ -1338,6 +1328,7 @@ class _Panels extends StatelessWidget {
             leading: singleRight,
             trailing: !stacked || singleRight,
             cubit: cubitOf(PanelSide.right),
+            opposite: cubitOf(PanelSide.left),
             focusNode: rightFocus,
             cursorKey: rightCursor,
             active: workspace.active == PanelSide.right,
@@ -1391,7 +1382,7 @@ class _PanelOperationsHost extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([deletions, operations]),
+    listenable: Listenable.merge([deletions, operations.stackChanges(side)]),
     child: child,
     builder: (context, child) {
       final pending = deletions.pendingFor(side);
@@ -1401,7 +1392,7 @@ class _PanelOperationsHost extends StatelessWidget {
       return Stack(
         fit: StackFit.expand,
         children: [
-          child!,
+          RepaintBoundary(child: child!),
           Positioned.fill(
             top: context.metrics.topBarHeight,
             bottom: AppStatusBar.heightOf(context),
@@ -1428,16 +1419,8 @@ class _PanelOperationsHost extends StatelessWidget {
                               if (running.isNotEmpty)
                                 OperationsCards(
                                   operations: running,
-                                  titles: operations.titles,
-                                  onPause: (id) =>
-                                      unawaited(operationService.pause(id)),
-                                  onResume: (id) =>
-                                      unawaited(operationService.resume(id)),
-                                  onCancel: (id) =>
-                                      unawaited(operationService.cancel(id)),
-                                  onDismiss: operations.dismiss,
-                                  onAnswer: (progress) =>
-                                      unawaited(operations.ask(progress.id)),
+                                  controller: operations,
+                                  service: operationService,
                                 ),
                               if (pending != null)
                                 PendingDeletionCard(
@@ -1480,6 +1463,7 @@ class _SidePanel extends StatelessWidget {
     required this.leading,
     required this.trailing,
     required this.cubit,
+    required this.opposite,
     required this.focusNode,
     required this.cursorKey,
     required this.active,
@@ -1500,6 +1484,7 @@ class _SidePanel extends StatelessWidget {
   final bool leading;
   final bool trailing;
   final PanelCubit cubit;
+  final PanelCubit opposite;
   final FocusNode focusNode;
   final GlobalKey cursorKey;
   final bool active;
@@ -1514,6 +1499,7 @@ class _SidePanel extends StatelessWidget {
     return BlocProvider<PanelCubit>.value(
       value: cubit,
       child: PanelView(
+        opposite: opposite,
         thumbnails: thumbnails,
         key: ValueKey(side),
         focusNode: focusNode,
@@ -1574,7 +1560,6 @@ class _WorkspacePreviewHost extends StatelessWidget {
     required this.preview,
     required this.view,
     required this.shortcutMap,
-    super.key,
   });
 
   final WorkspacePreview preview;

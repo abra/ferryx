@@ -4,6 +4,19 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shortcuts/shortcuts.dart';
 
 void main() {
+  testWidgets('a key sequence expires with its hint after one second', (
+    tester,
+  ) async {
+    addTearDown(KeySequenceState.clear);
+    KeySequenceState.arm(LogicalKeyboardKey.keyD);
+    await tester.pump(const Duration(milliseconds: 900));
+    expect(KeySequenceState.pending, LogicalKeyboardKey.keyD);
+    expect(KeySequenceState.remaining, const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(KeySequenceState.pending, isNull);
+    expect(KeySequenceState.remaining, Duration.zero);
+  });
+
   group('Chord labels', () {
     test('macOS glyphs, Ctrl+… elsewhere', () {
       const chord = Chord(LogicalKeyboardKey.keyK, primary: true, shift: true);

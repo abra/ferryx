@@ -239,8 +239,11 @@ void main() {
         panel.moveLast();
         await tester.pumpAndSettle();
         expect(
-          find.byWidgetPredicate(
-            (w) => w is AppMiddleEllipsis && w.text == 'photo-0999.png',
+          find.descendant(
+            of: find.byType(GridView),
+            matching: find.byWidgetPredicate(
+              (w) => w is AppMiddleEllipsis && w.text == 'photo-0999.png',
+            ),
           ),
           findsOneWidget,
         );

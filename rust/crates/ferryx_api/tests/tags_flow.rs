@@ -61,11 +61,14 @@ fn tags_are_written_and_read_apart_from_the_listing() {
     let outcomes = set_tags(vec![s(&a), s(&b)], vec![tag("Red", 6), tag("work", 0)], vec![]);
     assert!(outcomes.iter().all(|o| o.failure.is_none()));
     assert_eq!(outcomes[0].tags, [tag("Red", 6), tag("work", 0)]);
+    // Start watching before the last fixture edit. Drain that burst (which
+    // can include the folder's creation) before testing a one-file change.
+    record_events();
+    let view = listing::open_listing("t".into(), LocationView::native(dir.path()), options()).unwrap();
     let outcomes = set_tags(vec![s(&b)], vec![], vec!["red".into()]);
     assert_eq!(outcomes[0].tags, [tag("work", 0)]);
 
     // The listing comes without tags; they are read apart.
-    let view = listing::open_listing("t".into(), LocationView::native(dir.path()), options()).unwrap();
     assert!(view.entries.iter().all(|e| e.tags.is_empty()));
     let mut found = read_listing_tags("t".into()).unwrap();
     found.sort_by(|x, y| x.path.cmp(&y.path));
@@ -77,16 +80,14 @@ fn tags_are_written_and_read_apart_from_the_listing() {
     // Read once, the rows are not read again until they change.
     assert!(read_listing_tags("t".into()).unwrap().is_empty());
 
+    refresh_after_change();
+    read_listing_tags("t".into()).unwrap();
+
     // Tags taken off elsewhere: the item the watcher named is read again
     // alone and sent with none, so the panel drops its dots.
     record_events();
     set_tags(vec![s(&a)], vec![], vec!["red".into(), "work".into()]);
-    let start = Instant::now();
-    while !take_recorded_events().iter().any(|e| e.kind == AppEventKind::DirectoryChanged) {
-        assert!(start.elapsed() < Duration::from_secs(10), "no change reported");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    listing::refresh_listing("t".into()).unwrap();
+    refresh_after_change();
     let found = read_listing_tags("t".into()).unwrap();
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].path, s(&a));
@@ -101,4 +102,14 @@ fn tags_are_written_and_read_apart_from_the_listing() {
     assert_eq!(missing[0].failure, Some(FerryxErrorKind::NotFound));
     listing::close_listing("t".into());
     assert!(read_listing_tags("t".into()).is_err());
+}
+
+#[cfg(target_os = "macos")]
+fn refresh_after_change() {
+    let start = Instant::now();
+    while !take_recorded_events().iter().any(|e| e.kind == AppEventKind::DirectoryChanged) {
+        assert!(start.elapsed() < Duration::from_secs(10), "no change reported");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    listing::refresh_listing("t".into()).unwrap();
 }

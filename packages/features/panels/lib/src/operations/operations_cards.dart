@@ -1,9 +1,14 @@
+import 'dart:async';
+
 import 'package:component_library/component_library.dart';
 import 'package:domain_models/domain_models.dart';
 import 'package:ferryx_localizations/ferryx_localizations.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:operations_service/operations_service.dart';
 
 import '../path_text.dart';
+import '../workspace/workspace_operations_controller.dart';
 
 /// The operations under way, as cards floating over the panels' corner:
 /// a title, a progress bar, the speed and the time left, pause and stop.
@@ -12,54 +17,82 @@ import '../path_text.dart';
 class OperationsCards extends StatelessWidget {
   const OperationsCards({
     required this.operations,
-    required this.onPause,
-    required this.onResume,
-    required this.onCancel,
-    required this.onDismiss,
-    required this.onAnswer,
-    this.titles = const {},
+    required this.controller,
+    required this.service,
     super.key,
   });
 
-  /// Titles that say more than the operation's kind (an undo names its
-  /// step), by operation id.
-  final Map<int, String> titles;
+  final WorkspaceOperationsController controller;
+  final OperationsService service;
 
   /// A card's width: room for a title with its destination and the
   /// buttons beside it.
   static const double cardWidth = AppSizes.operationCardWidth;
 
   /// Cards shown at once, the latest first; older ones wait their turn.
-  static const int shownAtMost = 4;
+  static const int shownAtMost = WorkspaceOperationsController.shownAtMost;
 
   final List<OperationProgress> operations;
-  final ValueChanged<int> onPause;
-  final ValueChanged<int> onResume;
-  final ValueChanged<int> onCancel;
-  final ValueChanged<int> onDismiss;
-
-  /// The card's question needs an answer: opens the dialog.
-  final ValueChanged<OperationProgress> onAnswer;
+  Future<void> _showAll(BuildContext context) => showAppDialog<void>(
+    context,
+    (context) => AppDialog(
+      title: context.l10n.operationsTitle,
+      body: ListenableBuilder(
+        listenable: controller,
+        builder: (context, _) {
+          final all = controller.operations;
+          if (all.isEmpty) return Text(context.l10n.operationsEmpty);
+          final titles = controller.titles;
+          return SizedBox(
+            height: appDialogBodyMaxHeight(context),
+            child: ListView.separated(
+              itemCount: all.length,
+              separatorBuilder: (_, _) => const SizedBox(height: AppSpacing.sm),
+              itemBuilder: (context, index) {
+                final operation = all[all.length - 1 - index];
+                return _OperationCard(
+                  key: ValueKey(operation.id),
+                  progress: operation,
+                  title: titles[operation.id],
+                  controller: controller,
+                  service: service,
+                );
+              },
+            ),
+          );
+        },
+      ),
+      actions: [
+        OutlinedButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(context.l10n.actionClose),
+        ),
+      ],
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
     if (operations.isEmpty) return const SizedBox.shrink();
-    final shown = operations.reversed.take(shownAtMost).toList();
+    final shown = operations.reversed.take(shownAtMost);
+    final titles = controller.titles;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.end,
       spacing: AppSpacing.sm,
       children: [
+        if (operations.length > shownAtMost)
+          FilledButton(
+            onPressed: () => unawaited(_showAll(context)),
+            child: Text(context.l10n.opsAll(controller.operations.length)),
+          ),
         for (final operation in shown)
           _OperationCard(
             key: ValueKey(operation.id),
             progress: operation,
             title: titles[operation.id],
-            onPause: () => onPause(operation.id),
-            onResume: () => onResume(operation.id),
-            onCancel: () => onCancel(operation.id),
-            onDismiss: () => onDismiss(operation.id),
-            onAnswer: () => onAnswer(operation),
+            controller: controller,
+            service: service,
           ),
       ],
     );
@@ -70,11 +103,8 @@ class _OperationCard extends StatelessWidget {
   const _OperationCard({
     required this.progress,
     this.title,
-    required this.onPause,
-    required this.onResume,
-    required this.onCancel,
-    required this.onDismiss,
-    required this.onAnswer,
+    required this.controller,
+    required this.service,
     super.key,
   });
 
@@ -82,11 +112,65 @@ class _OperationCard extends StatelessWidget {
 
   /// The title instead of the kind's own, when there is one.
   final String? title;
-  final VoidCallback onPause;
-  final VoidCallback onResume;
-  final VoidCallback onCancel;
-  final VoidCallback onDismiss;
-  final VoidCallback onAnswer;
+  final WorkspaceOperationsController controller;
+  final OperationsService service;
+
+  void onAnswer() => unawaited(controller.ask(progress.id));
+
+  Future<void> _details(BuildContext context) async {
+    final l10n = context.l10n;
+    final lines = [
+      if (progress.destination case final destination?)
+        l10n.joinedDetails(l10n.destinationLabel, destination),
+      if (progress.current.isNotEmpty) progress.current,
+      if (progress.errors.isNotEmpty)
+        l10n.opErrorsCount(progress.errors.length),
+      for (final error in progress.errors)
+        l10n.opFirstError(error.path, error.message),
+      ...progress.sources,
+    ];
+    await showAppDialog<void>(
+      context,
+      (context) => AppDialog(
+        title: l10n.operationDetails,
+        width: AppSizes.panelDialogWidth,
+        body: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: appDialogBodyMaxHeight(context),
+          ),
+          child: ListView.separated(
+            shrinkWrap: true,
+            itemCount: lines.length,
+            itemBuilder: (_, index) => SelectableText(lines[index]),
+            separatorBuilder: (_, _) => const SizedBox(height: AppSpacing.sm),
+          ),
+        ),
+        actions: [
+          OutlinedButton(
+            onPressed: () async {
+              try {
+                await Clipboard.setData(ClipboardData(text: lines.join('\n')));
+              } on PlatformException catch (error) {
+                if (context.mounted) {
+                  showAppNotice(
+                    context,
+                    l10n.errorMessage(
+                      FerryxException(FerryxErrorKind.io, error.message ?? ''),
+                    ),
+                  );
+                }
+              }
+            },
+            child: Text(l10n.copyDetails),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: Text(l10n.actionClose),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -162,6 +246,15 @@ class _OperationCard extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
+                if (firstError != null ||
+                    destination != null ||
+                    progress.current.isNotEmpty ||
+                    progress.sources.isNotEmpty)
+                  AppIconButton(
+                    icon: AppIcons.info,
+                    tooltip: l10n.operationDetails,
+                    onPressed: () => unawaited(_details(context)),
+                  ),
                 if (waiting)
                   HintTarget(
                     onActivate: onAnswer,
@@ -175,18 +268,22 @@ class _OperationCard extends StatelessWidget {
                   AppIconButton(
                     icon: paused ? AppIcons.play : AppIcons.pause,
                     tooltip: paused ? l10n.actionResume : l10n.actionPause,
-                    onPressed: paused ? onResume : onPause,
+                    onPressed: () => unawaited(
+                      paused
+                          ? service.resume(progress.id)
+                          : service.pause(progress.id),
+                    ),
                   ),
                   AppIconButton(
                     icon: AppIcons.cancel,
                     tooltip: l10n.actionStop,
-                    onPressed: onCancel,
+                    onPressed: () => unawaited(service.cancel(progress.id)),
                   ),
                 ] else
                   AppIconButton(
                     icon: AppIcons.close,
                     tooltip: l10n.actionClose,
-                    onPressed: onDismiss,
+                    onPressed: () => controller.dismiss(progress.id),
                   ),
               ],
             ),

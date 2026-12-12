@@ -139,6 +139,8 @@ class _SyncDialogState extends State<SyncDialog> {
     // A line each, as an alert is narrow: a line of figures joined by dots
     // would break inside a figure.
     final message = [
+      if (_cubit.state.visibleCount < _cubit.state.rowCount)
+        l10n.syncVisibleOnly,
       if (summary.toRight > 0) l10n.syncToRight(l10n.count(summary.toRight)),
       if (summary.toLeft > 0) l10n.syncToLeft(l10n.count(summary.toLeft)),
       if (summary.bytes > 0) l10n.syncBytes(l10n.fileSize(summary.bytes)),
@@ -593,6 +595,8 @@ class _Status extends StatelessWidget {
               state.current!.isEmpty ? state.left : state.current!,
             )
           : null;
+    } else if (state.visibleCount < state.rowCount && summary.isEmpty) {
+      right = l10n.syncVisibleOnly;
     } else if (summary.isEmpty) {
       right =
           state.rowCount == 0 ||
@@ -602,6 +606,7 @@ class _Status extends StatelessWidget {
           : l10n.syncNothingToDo;
     } else {
       right = [
+        if (state.visibleCount < state.rowCount) l10n.syncVisibleOnly,
         if (summary.toRight > 0) l10n.syncToRight(l10n.count(summary.toRight)),
         if (summary.toLeft > 0) l10n.syncToLeft(l10n.count(summary.toLeft)),
         if (summary.toDelete > 0)

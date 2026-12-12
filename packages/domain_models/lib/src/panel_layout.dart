@@ -72,17 +72,7 @@ class PanelLayout extends Equatable {
       mode: ViewMode.brief,
       briefColumns: BriefColumns.dynamic,
     ),
-    PanelLayout(
-      name: 'Full',
-      mode: ViewMode.list,
-      columns: [
-        ListColumn.name,
-        ListColumn.size,
-        ListColumn.created,
-        ListColumn.modified,
-        ListColumn.added,
-      ],
-    ),
+    PanelLayout(name: 'Full', mode: ViewMode.list),
     PanelLayout(
       name: 'Wide',
       mode: ViewMode.list,

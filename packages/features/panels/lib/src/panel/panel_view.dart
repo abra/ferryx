@@ -109,6 +109,7 @@ class PanelView extends StatefulWidget {
     required this.rightInset,
     required this.shortcutMap,
     required this.hooks,
+    this.opposite,
     this.registerNote,
     this.windowDecor = WindowDecor.none,
     this.cursorRowKey,
@@ -132,6 +133,9 @@ class PanelView extends StatefulWidget {
   final ShortcutMap shortcutMap;
   final PanelHooks hooks;
 
+  /// Only the header needs the other panel's path.
+  final PanelCubit? opposite;
+
   /// What the shelf holds (Add to Shelf, `yy`, `dd`), for the footer.
   final String? registerNote;
 
@@ -152,6 +156,17 @@ class PanelView extends StatefulWidget {
 class _PanelViewState extends State<PanelView> {
   /// The highlight of a panel without drags: never lit.
   static final _noDrop = ValueNotifier<DropSpot?>(null);
+
+  late RowCallbacks _callbacks = _rowCallbacks();
+
+  RowCallbacks _rowCallbacks() => RowCallbacks(
+    onTapDown: _onTapDown,
+    onDoubleTap: _onDoubleTap,
+    onSecondaryTapDown: _onSecondaryTapDown,
+    onRenameCommit: (name) => unawaited(_onRenameCommit(name)),
+    onRenameCancel: _onRenameCancel,
+    drag: widget.hooks.drag,
+  );
 
   final _vim = VimKeys();
   final _commandHistory = <String>[];
@@ -185,6 +200,7 @@ class _PanelViewState extends State<PanelView> {
   @override
   void didUpdateWidget(PanelView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.hooks.drag != widget.hooks.drag) _callbacks = _rowCallbacks();
     if (oldWidget.vimMode != widget.vimMode) {
       _vim.clear();
       // Both panels observe the shared prefix. Notify after this rebuild so
@@ -866,311 +882,344 @@ class _PanelViewState extends State<PanelView> {
     invokeCommand(widget.focusNode.context!, AppCommand.commandPalette);
   }
 
+  bool _showTabs(PanelState state) =>
+      widget.showTabBarAlways ||
+      state.tabs.length > 1 ||
+      (widget.terminal?.asTab ?? false);
+
   @override
-  Widget build(BuildContext context) => BlocConsumer<PanelCubit, PanelState>(
-    listenWhen: (before, after) =>
-        _asksPassword(before, after) ||
-        before.active?.id != after.active?.id ||
-        before.active?.location != after.active?.location,
-    listener: (context, state) {
-      _cancelPendingKeys(clearSequence: widget.focusNode.hasFocus);
-      final location = state.active?.passwordLocation;
-      if (location != null) widget.hooks.onArchivePassword?.call(location);
-    },
-    builder: (context, state) {
-      final tab = state.active;
-      final l10n = context.l10n;
-      if (tab == null) return const SizedBox.shrink();
-      final layout = _layoutOf(tab);
-      final terminalTab = widget.terminal?.asTab ?? false;
-      final showTabs =
-          widget.showTabBarAlways || state.tabs.length > 1 || terminalTab;
-      final callbacks = RowCallbacks(
-        onTapDown: _onTapDown,
-        onDoubleTap: _onDoubleTap,
-        onSecondaryTapDown: _onSecondaryTapDown,
-        onRenameCommit: (name) => unawaited(_onRenameCommit(name)),
-        onRenameCancel: _onRenameCancel,
-        drag: widget.hooks.drag,
-      );
-      final rename = RenameSpec(
-        caret: tab.renameCaret,
-        shortcutMap: widget.shortcutMap,
-      );
-      return GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onTapDown: (_) {
-          _cancelPendingKeys();
-          widget.hooks.onActivate();
-          if (!widget.focusNode.hasFocus &&
-              !_commandLine &&
-              widget.terminal?.focusScope.hasFocus != true) {
-            widget.focusNode.requestFocus();
-          }
-        },
-        child: AppFocusArea(
-          showOutline: false,
-          child: CommandHandlers(
-            onInvoked: _commandInvoked,
-            handlers: widget.terminal?.focusScope.hasFocus == true
-                ? {
-                    AppCommand.commandPalette: () =>
-                        unawaited(_openCommandPalette()),
-                  }
-                : _handlers(),
-            child: Focus(
-              focusNode: widget.focusNode,
-              onKeyEvent: _onKey,
-              onFocusChange: (focused) {
-                if (focused) {
-                  widget.hooks.onActivate();
-                } else {
-                  _cancelPendingKeys();
-                }
+  Widget build(BuildContext context) {
+    final header = RepaintBoundary(
+      child: BlocBuilder<PanelCubit, PanelState>(
+        buildWhen: (a, b) =>
+            a.active?.location != b.active?.location ||
+            a.active?.layoutIndex != b.active?.layoutIndex ||
+            a.active?.sort != b.active?.sort ||
+            (a.tabs.length > 1) != (b.tabs.length > 1),
+        builder: (context, state) {
+          final tab = state.active;
+          if (tab == null) return const SizedBox.shrink();
+          final layout = _layoutOf(tab);
+          final showTabs = _showTabs(state);
+          return BlocSelector<PanelCubit, PanelState, Location?>(
+            bloc: widget.opposite,
+            selector: (state) =>
+                widget.opposite == null ? null : state.active?.location,
+            builder: (context, other) => PanelHeader(
+              otherLocation: other,
+              location: tab.location,
+              sort: tab.sort,
+              layout: layout,
+              active: widget.active,
+              leftInset: widget.leftInset,
+              rightInset: widget.rightInset,
+              onOpen: (location) {
+                widget.hooks.onActivate();
+                unawaited(_cubit.open(location));
               },
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  PanelHeader(
-                    location: tab.location,
-                    sort: tab.sort,
-                    layout: layout,
-                    active: widget.active,
-                    leftInset: widget.leftInset,
-                    rightInset: widget.rightInset,
-                    onOpen: (location) {
-                      widget.hooks.onActivate();
-                      unawaited(_cubit.open(location));
-                    },
-                    onSortMenu: (anchor) => unawaited(_sortMenu(anchor)),
-                    onLayoutMenu: (anchor) => unawaited(_layoutMenu(anchor)),
-                    onPanelMenu: widget.hooks.onPanelMenu,
-                    onCommandPalette: () => unawaited(_openCommandPalette()),
-                    shortcutMap: widget.shortcutMap,
-                    decor: widget.windowDecor,
-                    edge: !showTabs || !AppTabStrip.joinsBarAbove(context),
-                  ),
-                  AppPresence(
-                    resize: true,
-                    child: showTabs
-                        ? AppTabStrip(
-                            tabs: [
-                              for (var i = 0; i <= state.tabs.length; i++) ...[
-                                if (terminalTab && i == _terminalIndex(state))
-                                  AppTab(
-                                    id: 'terminal',
-                                    label: l10n.terminalTitle,
-                                    icon: AppIcons.terminal,
-                                    tooltip: l10n.terminalTitle,
-                                  ),
-                                if (i < state.tabs.length)
-                                  AppTab(
-                                    id: state.tabs[i].id,
-                                    label: state.tabs[i].search == null
-                                        ? state.tabs[i].location.name
-                                        : state.tabs[i].search!.label ??
-                                              l10n.searchResultsTitle,
-                                    tooltip: state.tabs[i].location.display,
-                                    icon: state.tabs[i].search != null
-                                        ? AppIcons.search
-                                        : _tabIcon(state.tabs[i].location),
-                                  ),
-                              ],
-                            ],
-                            active: terminalTab && widget.terminal!.selected
-                                ? _terminalIndex(state)
-                                : state.activeIndex +
-                                      (terminalTab &&
-                                              state.activeIndex >=
-                                                  _terminalIndex(state)
-                                          ? 1
-                                          : 0),
-                            onSelect: _selectTab,
-                            onClose: (index) => _closeTab(index, state),
-                            onReorder: (from, to) => _moveTab(from, to, state),
-                            onMenu: (index, anchor) =>
-                                _tabMenu(index, anchor, state),
-                            onNewTab: () {
-                              if (terminalTab) {
-                                widget.terminal!.onSelectTab(
-                                  state.activeIndex +
-                                      (state.activeIndex >=
-                                              _terminalIndex(state)
-                                          ? 1
-                                          : 0),
-                                );
-                              }
-                              unawaited(_cubit.newTab());
-                            },
-                            closeTooltip: l10n.tabClose,
-                            newTabTooltip: l10n.tabNew,
-                            listTooltip: l10n.tabList,
-                            newTabShortcut: widget.shortcutMap.labelOf(
-                              AppCommand.newTab,
-                              Theme.of(context).platform,
-                            ),
-                            // The menu key on a focused tab opens its menu by
-                            // the tab; Esc puts the keys back on the rows.
-                            wrapTab: (index, item) => Builder(
-                              builder: (context) => CommandHandlers(
-                                handlers: {
-                                  AppCommand.contextMenu: () => _tabMenu(
-                                    index,
-                                    keyboardMenuAnchor(context),
-                                    state,
-                                  ),
-                                },
-                                child: item,
-                              ),
-                            ),
-                            onLeave: widget.focusNode.requestFocus,
-                          )
-                        : null,
-                  ),
-                  AppPresence(
-                    resize: true,
-                    child: switch (tab.search) {
-                      final search? => PanelSearchBar(
-                        search: search,
-                        onStop: () => unawaited(_cubit.stopSearch()),
-                        onRefresh: () => unawaited(_cubit.refresh()),
-                        onOpenRoot: () => unawaited(_cubit.open(tab.location)),
-                      ),
-                      null => null,
-                    },
-                  ),
-                  Expanded(
-                    child: PanelTerminalBody(
-                      retainOnExit: widget.retainTerminalOnExit,
-                      terminal: widget.terminal,
-                      files: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          // The rows on the content colour, white or near black,
-                          // as a table's in an AppKit window (Finder's list).
-                          Expanded(
-                            child: AppFocusFrame(
-                              // List/Brief headers share the row height;
-                              // thumbnails start at the content edge.
-                              insets: EdgeInsets.only(
-                                top: layout.mode == ViewMode.thumbnails
-                                    ? 0
-                                    : panelRowHeight(context),
-                              ),
-                              child: ColoredBox(
-                                color: context.colors.surface,
-                                child: Stack(
-                                  children: [
-                                    Positioned.fill(
-                                      child: RecentEntriesClock(
-                                        entries: tab.rows,
-                                        child: PanelDropZone(
-                                          hooks: widget.hooks.drag,
-                                          folder: tab.location,
-                                          child: ValueListenableBuilder<DropSpot?>(
-                                            valueListenable:
-                                                widget.hooks.drag?.highlight ??
-                                                _noDrop,
-                                            builder: (context, spot, _) =>
-                                                layout.mode ==
-                                                    ViewMode.thumbnails
-                                                ? RowsThumbnails(
-                                                    tab: tab,
-                                                    active: widget.active,
-                                                    callbacks: callbacks,
-                                                    rename: rename,
-                                                    provider: widget.thumbnails,
-                                                    cursorKey:
-                                                        widget.cursorRowKey,
-                                                    dropRow: spot?.row,
-                                                    onGeometry: (g) =>
-                                                        _cubit.geometry = g,
-                                                  )
-                                                : layout.mode == ViewMode.list
-                                                ? RowsList(
-                                                    tab: tab,
-                                                    layout: layout,
-                                                    active: widget.active,
-                                                    callbacks: callbacks,
-                                                    rename: rename,
-                                                    cursorKey:
-                                                        widget.cursorRowKey,
-                                                    dropRow: spot?.row,
-                                                    onSort: (field) =>
-                                                        unawaited(
-                                                          _cubit
-                                                              .toggleSortField(
-                                                                field,
-                                                              ),
-                                                        ),
-                                                    onGeometry: (g) =>
-                                                        _cubit.geometry = g,
-                                                  )
-                                                : RowsBrief(
-                                                    tab: tab,
-                                                    layout: layout,
-                                                    active: widget.active,
-                                                    callbacks: callbacks,
-                                                    rename: rename,
-                                                    cursorKey:
-                                                        widget.cursorRowKey,
-                                                    dropRow: spot?.row,
-                                                    onSort: (field) =>
-                                                        unawaited(
-                                                          _cubit
-                                                              .toggleSortField(
-                                                                field,
-                                                              ),
-                                                        ),
-                                                    onGeometry: (g) =>
-                                                        _cubit.geometry = g,
-                                                  ),
-                                          ),
-                                        ),
+              onSortMenu: (anchor) => unawaited(_sortMenu(anchor)),
+              onLayoutMenu: (anchor) => unawaited(_layoutMenu(anchor)),
+              onPanelMenu: widget.hooks.onPanelMenu,
+              onCommandPalette: () => unawaited(_openCommandPalette()),
+              shortcutMap: widget.shortcutMap,
+              decor: widget.windowDecor,
+              edge: !showTabs || !AppTabStrip.joinsBarAbove(context),
+            ),
+          );
+        },
+      ),
+    );
+    return BlocConsumer<PanelCubit, PanelState>(
+      buildWhen: PanelState.viewChanged,
+      listenWhen: (before, after) =>
+          _asksPassword(before, after) ||
+          before.active?.id != after.active?.id ||
+          before.active?.location != after.active?.location,
+      listener: (context, state) {
+        _cancelPendingKeys(clearSequence: widget.focusNode.hasFocus);
+        final location = state.active?.passwordLocation;
+        if (location != null) widget.hooks.onArchivePassword?.call(location);
+      },
+      builder: (context, state) {
+        final tab = state.active;
+        final l10n = context.l10n;
+        if (tab == null) return const SizedBox.shrink();
+        final layout = _layoutOf(tab);
+        final terminalTab = widget.terminal?.asTab ?? false;
+        final showTabs = _showTabs(state);
+        final rename = RenameSpec(
+          caret: tab.renameCaret,
+          shortcutMap: widget.shortcutMap,
+        );
+        return GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onTapDown: (_) {
+            _cancelPendingKeys();
+            widget.hooks.onActivate();
+            if (!widget.focusNode.hasFocus &&
+                !_commandLine &&
+                widget.terminal?.focusScope.hasFocus != true) {
+              widget.focusNode.requestFocus();
+            }
+          },
+          child: AppFocusArea(
+            showOutline: false,
+            child: CommandHandlers(
+              onInvoked: _commandInvoked,
+              handlers: widget.terminal?.focusScope.hasFocus == true
+                  ? {
+                      AppCommand.commandPalette: () =>
+                          unawaited(_openCommandPalette()),
+                    }
+                  : _handlers(),
+              child: Focus(
+                focusNode: widget.focusNode,
+                onKeyEvent: _onKey,
+                onFocusChange: (focused) {
+                  if (focused) {
+                    widget.hooks.onActivate();
+                  } else {
+                    _cancelPendingKeys();
+                  }
+                },
+                child: RecentEntriesClock(
+                  entries: tab.search == null ? tab.rows : const [],
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      header,
+                      AppPresence(
+                        resize: true,
+                        child: showTabs
+                            ? AppTabStrip(
+                                tabs: [
+                                  for (
+                                    var i = 0;
+                                    i <= state.tabs.length;
+                                    i++
+                                  ) ...[
+                                    if (terminalTab &&
+                                        i == _terminalIndex(state))
+                                      AppTab(
+                                        id: 'terminal',
+                                        label: l10n.terminalTitle,
+                                        icon: AppIcons.terminal,
+                                        tooltip: l10n.terminalTitle,
                                       ),
-                                    ),
-                                    if (tab.loading && tab.listing == null)
-                                      const Positioned.fill(
-                                        child: _LoadingVeil(),
+                                    if (i < state.tabs.length)
+                                      AppTab(
+                                        id: state.tabs[i].id,
+                                        label: state.tabs[i].search == null
+                                            ? state.tabs[i].location.name
+                                            : state.tabs[i].search!.label ??
+                                                  l10n.searchResultsTitle,
+                                        tooltip: state.tabs[i].location.display,
+                                        icon: state.tabs[i].search != null
+                                            ? AppIcons.search
+                                            : _tabIcon(state.tabs[i].location),
                                       ),
                                   ],
+                                ],
+                                active: terminalTab && widget.terminal!.selected
+                                    ? _terminalIndex(state)
+                                    : state.activeIndex +
+                                          (terminalTab &&
+                                                  state.activeIndex >=
+                                                      _terminalIndex(state)
+                                              ? 1
+                                              : 0),
+                                onSelect: _selectTab,
+                                onClose: (index) => _closeTab(index, state),
+                                onReorder: (from, to) =>
+                                    _moveTab(from, to, state),
+                                onMenu: (index, anchor) =>
+                                    _tabMenu(index, anchor, state),
+                                onNewTab: () {
+                                  if (terminalTab) {
+                                    widget.terminal!.onSelectTab(
+                                      state.activeIndex +
+                                          (state.activeIndex >=
+                                                  _terminalIndex(state)
+                                              ? 1
+                                              : 0),
+                                    );
+                                  }
+                                  unawaited(_cubit.newTab());
+                                },
+                                closeTooltip: l10n.tabClose,
+                                newTabTooltip: l10n.tabNew,
+                                listTooltip: l10n.tabList,
+                                newTabShortcut: widget.shortcutMap.labelOf(
+                                  AppCommand.newTab,
+                                  Theme.of(context).platform,
+                                ),
+                                // The menu key on a focused tab opens its menu by
+                                // the tab; Esc puts the keys back on the rows.
+                                wrapTab: (index, item) => Builder(
+                                  builder: (context) => CommandHandlers(
+                                    handlers: {
+                                      AppCommand.contextMenu: () => _tabMenu(
+                                        index,
+                                        keyboardMenuAnchor(context),
+                                        state,
+                                      ),
+                                    },
+                                    child: item,
+                                  ),
+                                ),
+                                onLeave: widget.focusNode.requestFocus,
+                              )
+                            : null,
+                      ),
+                      AppPresence(
+                        resize: true,
+                        child: switch (tab.search) {
+                          final search? => PanelSearchBar(
+                            search: search,
+                            onStop: () => unawaited(_cubit.stopSearch()),
+                            onRefresh: () => unawaited(_cubit.refresh()),
+                            onOpenRoot: () =>
+                                unawaited(_cubit.open(tab.location)),
+                          ),
+                          null => null,
+                        },
+                      ),
+                      Expanded(
+                        child: PanelTerminalBody(
+                          retainOnExit: widget.retainTerminalOnExit,
+                          terminal: widget.terminal,
+                          files: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              // The rows on the content colour, white or near black,
+                              // as a table's in an AppKit window (Finder's list).
+                              Expanded(
+                                child: AppFocusFrame(
+                                  // List/Brief headers share the row height;
+                                  // thumbnails start at the content edge.
+                                  insets: EdgeInsets.only(
+                                    top: layout.mode == ViewMode.thumbnails
+                                        ? 0
+                                        : panelRowHeight(context),
+                                  ),
+                                  child: ColoredBox(
+                                    color: context.colors.surface,
+                                    child: Stack(
+                                      children: [
+                                        Positioned.fill(
+                                          child: PanelDropZone(
+                                            hooks: widget.hooks.drag,
+                                            folder: tab.location,
+                                            child: ValueListenableBuilder<DropSpot?>(
+                                              valueListenable:
+                                                  widget
+                                                      .hooks
+                                                      .drag
+                                                      ?.highlight ??
+                                                  _noDrop,
+                                              builder: (context, spot, _) =>
+                                                  layout.mode ==
+                                                      ViewMode.thumbnails
+                                                  ? RowsThumbnails(
+                                                      tab: tab,
+                                                      active: widget.active,
+                                                      callbacks: _callbacks,
+                                                      rename: rename,
+                                                      provider:
+                                                          widget.thumbnails,
+                                                      cursorKey:
+                                                          widget.cursorRowKey,
+                                                      dropRow: spot?.row,
+                                                      onGeometry: (g) =>
+                                                          _cubit.geometry = g,
+                                                    )
+                                                  : layout.mode == ViewMode.list
+                                                  ? RowsList(
+                                                      tab: tab,
+                                                      layout: layout,
+                                                      active: widget.active,
+                                                      callbacks: _callbacks,
+                                                      rename: rename,
+                                                      cursorKey:
+                                                          widget.cursorRowKey,
+                                                      dropRow: spot?.row,
+                                                      onSort: (field) =>
+                                                          unawaited(
+                                                            _cubit
+                                                                .toggleSortField(
+                                                                  field,
+                                                                ),
+                                                          ),
+                                                      onGeometry: (g) =>
+                                                          _cubit.geometry = g,
+                                                    )
+                                                  : RowsBrief(
+                                                      tab: tab,
+                                                      layout: layout,
+                                                      active: widget.active,
+                                                      callbacks: _callbacks,
+                                                      rename: rename,
+                                                      cursorKey:
+                                                          widget.cursorRowKey,
+                                                      dropRow: spot?.row,
+                                                      onSort: (field) =>
+                                                          unawaited(
+                                                            _cubit
+                                                                .toggleSortField(
+                                                                  field,
+                                                                ),
+                                                          ),
+                                                      onGeometry: (g) =>
+                                                          _cubit.geometry = g,
+                                                    ),
+                                            ),
+                                          ),
+                                        ),
+                                        if (tab.loading && tab.listing == null)
+                                          const Positioned.fill(
+                                            child: _LoadingVeil(),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
                                 ),
                               ),
-                            ),
-                          ),
-                          AppPresence(
-                            resize: true,
-                            child: switch (tab.error) {
-                              final error? => _ErrorArea(
-                                text: errorStripOf(l10n, tab, error),
-                                onRetry: _retryOf(tab),
-                                onDismiss: _dismissError,
+                              AppPresence(
+                                resize: true,
+                                child: switch (tab.error) {
+                                  final error? => _ErrorArea(
+                                    text: errorStripOf(l10n, tab, error),
+                                    onRetry: _retryOf(tab),
+                                    onDismiss: _dismissError,
+                                  ),
+                                  null => null,
+                                },
                               ),
-                              null => null,
-                            },
+                              PanelFooter(
+                                tab: tab,
+                                active: widget.active,
+                                vim: _vimLine(tab),
+                                shelfNote: widget.registerNote,
+                                onLeaveFlat: () =>
+                                    unawaited(_cubit.leaveFlatView()),
+                                serverState: state.serverStateOf(tab),
+                                onReconnect: () =>
+                                    unawaited(_cubit.reconnect()),
+                              ),
+                            ],
                           ),
-                          PanelFooter(
-                            tab: tab,
-                            active: widget.active,
-                            vim: _vimLine(tab),
-                            shelfNote: widget.registerNote,
-                            onLeaveFlat: () =>
-                                unawaited(_cubit.leaveFlatView()),
-                            serverState: state.serverStateOf(tab),
-                            onReconnect: () => unawaited(_cubit.reconnect()),
-                          ),
-                        ],
+                        ),
                       ),
-                    ),
+                    ],
                   ),
-                ],
+                ),
               ),
             ),
           ),
-        ),
-      );
-    },
-  );
+        );
+      },
+    );
+  }
 }
 
 /// What the strip under the rows says of [error] in [tab]: its title,

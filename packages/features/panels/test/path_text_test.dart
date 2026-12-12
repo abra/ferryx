@@ -13,6 +13,7 @@ void main() {
   test('the parent is everything before the last separator', () {
     expect(PathText.parentOf('/Users/me/a.txt'), '/Users/me');
     expect(PathText.parentOf('/a.txt'), '/');
+    expect(PathText.baseName(r'/a\b\'), r'a\b\');
     expect(PathText.parentOf('sub/a.txt'), 'sub');
     expect(PathText.parentOf('a.txt'), isNull);
     expect(PathText.parentOf(r'C:\Users\a.txt'), r'C:\Users');
@@ -24,6 +25,11 @@ void main() {
     expect(PathText.isAbsolute(r'C:\Users'), isTrue);
     expect(PathText.isAbsolute(r'\\server\share'), isTrue);
     expect(PathText.isAbsolute('sub/name'), isFalse);
+    expect(PathText.isLocalAbsolute(r'C:\Users\me'), isTrue);
+    expect(PathText.isLocalAbsolute(r'\\server\share\file'), isTrue);
+    expect(PathText.isLocalAbsolute(r'C:relative'), isFalse);
+    expect(PathText.isLocalAbsolute('sftp://host/name'), isFalse);
+    expect(PathText.parentOf(r'D:\draft'), r'D:\');
   });
 
   test('joining keeps the folder\'s own separator', () {

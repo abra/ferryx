@@ -63,10 +63,16 @@ update the current destination; distant jumps go straight to the target.
 Mouse and trackpad input take over immediately. **Reduce Motion** also
 disables these scroll animations.
 
+The default Full layout starts with Name, Size and Modified. Custom layouts
+and saved column choices are preserved. Narrow panels keep the current folder
+visible and offer a menu for its ancestors. When both panels end in the same
+folder name, the compact path also shows a distinguishing parent when it fits.
+
 Recently added files and folders have a soft **mint background for less than
 1 hour**, **lavender for 1–3 hours**, **amber for 3–24 hours**, then the usual
-background. The footer legend shows **<1h**, **<3h** and **3–24h**;
-selection totals, search and Vim's command line take its place while in use.
+background. When any of these highlights apply, the footer legend shows
+**<1h**, **1–3h** and **3–24h**. Selection totals, search and Vim's command
+line take its place while in use.
 Current-file details remain beside
 the legend when there is room; a narrow Flat view prioritizes the relative
 path. Cursor and selection colors take priority. This uses the **date added
@@ -138,14 +144,19 @@ deep changes require Refresh.
 
 **Flat view** (⌥⌘B, Vim `zf` / `:flat`) lists files below a folder together
 with their relative paths. It works in local folders and read-only archives.
-Deep changes by other programs may require Refresh (⌘R).
+The footer reports skipped items. If a refresh fails, the previous list
+stays visible until you retry. Deep changes by other programs may require
+Refresh (⌘R).
 
 </details>
 
 ## File operations
 
 Copy and move jobs run in the background with progress, pause/stop controls
-and conflict questions. Their dialogs let you change the destination.
+and conflict questions. Their dialogs show the source folder and let you
+change the destination. The info button opens full paths and error messages
+that you can select or copy. When more than four operations share a stack,
+**All operations** opens a live list with controls for each job.
 When a local copy replaces an existing file, Ferryx keeps the destination
 until the incoming file has been copied and checked. To copy a file beside
 a same-named folder, choose **Keep Both**.
@@ -186,6 +197,10 @@ or **server operations**.
   ⌃⌘A inverts them. Select by Mask (⌘=) accepts masks or regular expressions.
 - Control+Space toggles a mark without moving. The parent row (`..`) is
   never an operation target.
+- **Copy** (⌘C or Ctrl+C) puts local files on the system clipboard.
+  Paste and Move Items Here prefer those file references. For text, use
+  one absolute path per line. Spaces are significant. An unreadable or
+  invalid entry stops the whole request before it starts.
 - **Copy Names** (⇧⌘C on macOS, Ctrl+Shift+C on Windows/Linux) copies the
   marked items' names, including extensions, as plain text, one per line.
   **Copy Full Paths** (⌥⌘C / Ctrl+Alt+C) copies their full paths in the same
@@ -210,8 +225,9 @@ and the read-only flag on Windows. macOS Finder tags appear beside file names;
 ⌃⌘T edits common/mixed tags and can create new names and colors.
 
 Configure an external editor in **Settings → Editors** before using F4.
-Editors/tools launch through desktop integration; the stored "in terminal"
-flag does not currently route them through Ferryx's terminal.
+Editors launch through desktop integration. External tool configurations
+can be saved. Launching those tools and starting editors inside Ferryx's
+terminal are currently unavailable.
 
 Drag local files between panels, onto folder rows or to/from other apps.
 Same-volume drops move; cross-volume drops copy. macOS Option forces copy

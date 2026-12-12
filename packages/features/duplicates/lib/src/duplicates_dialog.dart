@@ -72,6 +72,7 @@ class _DuplicatesDialogState extends State<DuplicatesDialog> {
   int _unit = _units[0];
   bool _withOther = false;
   bool _hidden = false;
+  bool _trashing = false;
   DuplicatesState? _previousState;
 
   DuplicatesCubit get _cubit => context.read<DuplicatesCubit>();
@@ -95,6 +96,7 @@ class _DuplicatesDialogState extends State<DuplicatesDialog> {
   }
 
   Future<void> _start() async {
+    if (_trashing) return;
     final size = int.tryParse(_minSize.text.trim()) ?? 1;
     final other = widget.other;
     _rows.reset(0);
@@ -102,7 +104,7 @@ class _DuplicatesDialogState extends State<DuplicatesDialog> {
     await _cubit.start(
       DuplicatesRequest(
         roots: [
-          _root.text.trim().isEmpty ? widget.root : _root.text.trim(),
+          _root.text.isEmpty ? widget.root : _root.text,
           if (_withOther && other != null) other,
         ],
         minSize: math.max(1, size * _unit),
@@ -158,7 +160,7 @@ class _DuplicatesDialogState extends State<DuplicatesDialog> {
     final l10n = context.l10n;
     final state = _cubit.state;
     final marked = state.marked;
-    if (marked.isEmpty) return;
+    if (marked.isEmpty || _trashing || state.running) return;
     final platform = Theme.of(context).platform;
     final undo = widget.shortcutMap.labelOf(AppCommand.undo, platform) ?? '';
     final full = state.fullyMarkedGroups;
@@ -174,13 +176,43 @@ class _DuplicatesDialogState extends State<DuplicatesDialog> {
       destructive: full > 0,
     );
     if (!confirmed || !mounted) return;
+    setState(() => _trashing = true);
     try {
-      await widget.operations.start(
-        OperationRequest(kind: OpKind.trash, sources: marked.toList()),
+      final affected = [
+        for (final group in state.groups)
+          if (group.files.any((f) => marked.contains(f.path))) ...group.files,
+      ];
+      final selected = affected.where((f) => marked.contains(f.path)).toList();
+      final valid =
+          selected.length == marked.length &&
+          affected.every((f) => f.version != null) &&
+          await _cubit.unchanged(affected);
+      if (!mounted) return;
+      if (!valid) {
+        showAppNotice(context, l10n.dupesChanged);
+        await _cubit.rescan();
+        return;
+      }
+      final operations = widget.operations;
+      final id = await operations.start(
+        OperationRequest(
+          kind: OpKind.trash,
+          sources: [for (final file in selected) file.path],
+          sourceIdentities: [for (final file in selected) file.version!],
+        ),
       );
-      _cubit.removeFiles(marked);
+      final result = await operations.waitForCompletion(id);
+      if (!mounted) return;
+      if (result.state == OpState.done && result.errors.isEmpty) {
+        _cubit.removeFiles(marked);
+      } else {
+        showAppNotice(context, l10n.dupesRetry);
+        await _cubit.rescan();
+      }
     } on FerryxException catch (error) {
       if (mounted) showAppNotice(context, l10n.errorMessage(error));
+    } finally {
+      if (mounted) setState(() => _trashing = false);
     }
   }
 
@@ -467,13 +499,13 @@ class _DuplicatesDialogState extends State<DuplicatesDialog> {
             child: Text(l10n.dupesReveal),
           ),
           OutlinedButton(
-            onPressed: state.marked.isEmpty || state.running
+            onPressed: _trashing || state.marked.isEmpty || state.running
                 ? null
                 : () => unawaited(_trash()),
-            child: Text(l10n.cmdMoveToTrash),
+            child: Text(_trashing ? l10n.dupesTrashing : l10n.cmdMoveToTrash),
           ),
           FilledButton.icon(
-            onPressed: () => unawaited(_toggle()),
+            onPressed: _trashing ? null : () => unawaited(_toggle()),
             icon: Icon(
               state.running ? AppIcons.cancel : AppIcons.search,
               size: AppIconSize.sm,

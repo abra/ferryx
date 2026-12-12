@@ -9,6 +9,7 @@ import 'monospace_fonts.dart';
 import 'platform_capabilities.dart';
 import 'platform_services.dart';
 import 'quick_look.dart';
+import 'system_file_clipboard.dart';
 import 'system_file_drags.dart';
 
 /// macOS: Quick Look and the share picker through the runner's channel
@@ -22,7 +23,9 @@ import 'system_file_drags.dart';
 ///   `keyboard.latin` (whether the layout is ASCII-capable);
 /// - from the runner: `quickLook.closed`, `quickLook.step {delta}`,
 ///   `keyboard.changed {latin}` as the layout changes.
-class ChannelPlatformServices implements PlatformServices {
+class ChannelPlatformServices
+    with SystemFileClipboard
+    implements PlatformServices {
   ChannelPlatformServices({MethodChannel? channel, SystemFileDrags? drags})
     : _channel = channel ?? const MethodChannel(channelName),
       _drags = drags ?? SystemFileDrags() {

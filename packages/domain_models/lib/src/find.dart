@@ -1,6 +1,8 @@
 import 'package:equatable/equatable.dart';
 import 'package:meta/meta.dart';
 
+import 'location.dart';
+
 @immutable
 class ContentQuery extends Equatable {
   const ContentQuery({
@@ -157,15 +159,11 @@ class FindHit extends Equatable {
   final int size;
   final DateTime? modified;
 
-  String get name {
-    final slash = path.lastIndexOf('/');
-    return slash < 0 ? path : path.substring(slash + 1);
-  }
+  String get name => localPaths(path).basename(path);
 
-  String get parentPath {
-    final slash = path.lastIndexOf('/');
-    return slash <= 0 ? '/' : path.substring(0, slash);
-  }
+  String get parentPath =>
+      Location.native(path).parent?.path ??
+      (localPaths(path).isAbsolute(path) ? path : '/');
 
   @override
   List<Object?> get props => [path, isDir, size, modified];

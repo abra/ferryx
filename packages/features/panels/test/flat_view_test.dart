@@ -185,6 +185,38 @@ void main() {
     await tester.pump();
   }
 
+  testWidgets(
+    'failed flat refresh keeps rows and can retry with skipped files',
+    (tester) async {
+      await pump(tester);
+      await enterFlat(tester);
+      await cubit.refresh();
+      batches.add(
+        const FlatBatch(
+          generation: 1,
+          done: true,
+          error: FerryxException(FerryxErrorKind.io, 'offline'),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(cubit.state.active!.error!.message, 'offline');
+      expect(cubit.state.active!.flat!.busy, isFalse);
+      expect(cubit.state.active!.rows, hasLength(2));
+      await cubit.refresh();
+      batches.add(
+        FlatBatch(generation: 1, entries: [row('a', 'new'), row('b', 'next')]),
+      );
+      batches.add(
+        const FlatBatch(generation: 1, done: true, count: 2, skipped: 3),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(cubit.state.active!.error, isNull);
+      expect(find.textContaining(en.flatSkipped(3)), findsOneWidget);
+    },
+  );
+
   testWidgets('rows say their folders; the footer says flat and counts files', (
     tester,
   ) async {

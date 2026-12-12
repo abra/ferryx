@@ -347,6 +347,37 @@ class PanelState extends Equatable {
   PanelTabState? get active =>
       activeIndex >= 0 && activeIndex < tabs.length ? tabs[activeIndex] : null;
 
+  /// A background task can update its data without changing any tab label.
+  /// Search counts remain available to readers, but have no panel UI.
+  static bool viewChanged(PanelState before, PanelState after) {
+    if (before.activeIndex != after.activeIndex ||
+        before.tabs.length != after.tabs.length ||
+        !identical(before.closedTabs, after.closedTabs) ||
+        !identical(before.servers, after.servers)) {
+      return true;
+    }
+    for (var i = 0; i < after.tabs.length; i++) {
+      final a = before.tabs[i], b = after.tabs[i];
+      if (identical(a, b)) continue;
+      if (a.id != b.id ||
+          a.location != b.location ||
+          a.search?.label != b.search?.label ||
+          (a.search == null) != (b.search == null)) {
+        return true;
+      }
+      if (i != after.activeIndex) continue;
+      final search = a.search;
+      if (search == null ||
+          search.scanned == b.search?.scanned ||
+          !identical(a.rows, b.rows) ||
+          a.copyWith(search: search.copyWith(scanned: b.search?.scanned)) !=
+              b) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   PanelState copyWith({
     List<PanelTabState>? tabs,
     int? activeIndex,

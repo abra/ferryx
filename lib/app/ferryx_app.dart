@@ -66,7 +66,7 @@ class _FerryxAppState extends State<FerryxApp> {
   @override
   Widget build(BuildContext context) {
     final deps = DependenciesScope.of(context);
-    final preferences = PreferencesScope.of(context);
+    final preferences = PreferencesScope.appOf(context);
     final themeMode = PreferencesScope.themeModeOf(context);
     final locale = PreferencesScope.localeOf(context);
 

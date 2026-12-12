@@ -73,10 +73,36 @@ extension _OperationsActions on _WorkspaceScreenState {
     }
     final wanted = contents ?? _prefs.compareOptions.quickContents;
     final onDisk = leftTab.location.isNative && rightTab.location.isNative;
+    final caseSensitive = leftTab.sort.collation == Collation.caseSensitive;
+    final nonAscii = RegExp(r'[^\x00-\x7f]');
+    final names = {
+      for (final side in [leftListing, rightListing])
+        for (final entry in side.entries)
+          if (nonAscii.hasMatch(entry.name)) entry.name,
+    }.toList();
+    final unicodeKeys = <String, String>{};
+    if (names.isNotEmpty) {
+      try {
+        final keys = await widget.folderSync.comparisonKeys(
+          names,
+          caseSensitive: caseSensitive,
+        );
+        if (!mounted ||
+            !identical(_left.state.active?.listing, leftListing) ||
+            !identical(_right.state.active?.listing, rightListing)) {
+          return;
+        }
+        unicodeKeys.addAll(Map.fromIterables(names, keys));
+      } on FerryxException catch (error) {
+        if (mounted) _notice(error);
+        return;
+      }
+    }
     final comparison = compareFolderEntries(
       left: leftListing.entries,
       right: rightListing.entries,
-      caseSensitive: leftTab.sort.collation == Collation.caseSensitive,
+      caseSensitive: caseSensitive,
+      unicodeKeys: unicodeKeys,
       byContents: wanted && onDisk,
     );
     _left.selectOnly(comparison.left);

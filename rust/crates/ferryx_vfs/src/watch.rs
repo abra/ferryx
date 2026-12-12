@@ -193,7 +193,11 @@ mod tests {
             }),
         )
         .unwrap();
-        thread::sleep(Duration::from_millis(300));
+        // FSEvents can still report the creation of the watched folder.
+        std::fs::write(dir.path().join("ready"), b"x").unwrap();
+        wait_until(|| count.load(Ordering::SeqCst) > 0);
+        *seen.lock() = Changes::Nothing;
+        count.store(0, Ordering::SeqCst);
         for i in 0..5 {
             std::fs::write(dir.path().join(format!("f{i}")), b"x").unwrap();
         }

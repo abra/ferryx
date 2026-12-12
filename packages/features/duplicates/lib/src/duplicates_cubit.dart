@@ -219,7 +219,17 @@ class DuplicatesCubit extends Cubit<DuplicatesState> {
   _Node? _root;
   int _sequence = 0;
 
+  DuplicatesRequest? _request;
+
+  Future<void> rescan() async {
+    if (_request case final request?) await start(request);
+  }
+
+  Future<bool> unchanged(List<DuplicateFile> files) =>
+      _service.unchanged(files);
+
   Future<void> start(DuplicatesRequest request) async {
+    _request = request;
     if (isClosed) return;
     _root = null;
     _sequence = 0;

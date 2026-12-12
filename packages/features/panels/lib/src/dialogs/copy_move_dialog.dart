@@ -112,7 +112,7 @@ class _CopyMoveDialogState extends State<_CopyMoveDialog> {
   }
 
   void _submit() {
-    final text = _target.text.trim();
+    final text = _target.text;
     if (text.isEmpty) return;
     final CopyMoveChoice choice;
     if (widget.asName) {
@@ -151,6 +151,8 @@ class _CopyMoveDialogState extends State<_CopyMoveDialog> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final count = widget.names.length;
+    final submit = widget.move ? l10n.transferMove : l10n.transferCopy;
+    final source = l10n.transferSource(widget.currentFolder);
     final name = firstName(widget.names);
     final title = widget.asName
         ? (widget.move ? l10n.moveAsTitle(name) : l10n.copyAsTitle(name))
@@ -159,17 +161,28 @@ class _CopyMoveDialogState extends State<_CopyMoveDialog> {
               : l10n.copyDialogTitle(count, name));
     return AppDialog(
       title: title,
+      width: AppSizes.panelDialogWidth,
       body: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          AppTooltip(
+            message: source,
+            child: AppMiddleEllipsis(
+              source,
+              style: context.text.bodySmall!.copyWith(
+                color: context.appColors.textMuted,
+              ),
+            ),
+          ),
+          const SizedBox(height: AppSpacing.sm),
           DialogField(
             label: widget.asName ? l10n.newNameLabel : l10n.destinationLabel,
             controller: _target,
             autofocus: true,
             monospace: !widget.asName,
             onSubmitted: (_) => _submit(),
-            submitLabel: widget.move ? l10n.actionMove : l10n.actionCopy,
+            submitLabel: submit,
           ),
           dialogRowGap,
           DialogToggle(
@@ -198,6 +211,18 @@ class _CopyMoveDialogState extends State<_CopyMoveDialog> {
             ],
             onChanged: (v) => setState(() => _conflicts = v),
           ),
+          if (_conflicts == ConflictPolicy.overwrite ||
+              _conflicts == ConflictPolicy.overwriteOlder) ...[
+            const SizedBox(height: AppSpacing.sm),
+            Text(
+              _conflicts == ConflictPolicy.overwrite
+                  ? l10n.copyOverwriteNotice
+                  : l10n.copyOverwriteOlderNotice,
+              style: context.text.bodySmall?.copyWith(
+                color: context.appColors.danger,
+              ),
+            ),
+          ],
         ],
       ),
       actions: [

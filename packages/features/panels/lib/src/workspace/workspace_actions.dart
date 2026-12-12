@@ -111,7 +111,7 @@ extension _WorkspaceActions on _WorkspaceScreenState {
         _active.setLayout(PanelLayout.thumbnailIndex),
     AppCommand.manageWorkspaces: () => unawaited(_manageWorkspaces()),
     // Edit
-    AppCommand.copyPaths: () => unawaited(_copyPaths()),
+    AppCommand.copyPaths: () => unawaited(_copyFiles()),
     AppCommand.pasteItems: () => unawaited(_pasteItems(move: false)),
     AppCommand.moveItemsHere: () => unawaited(_pasteItems(move: true)),
     AppCommand.selectAll: _active.selectAll,
@@ -477,11 +477,11 @@ extension _WorkspaceActions on _WorkspaceScreenState {
     final resolved = path == '~'
         ? home
         : path.startsWith('~/')
-        ? '$home${path.substring(1)}'
+        ? PathText.join(home, path.substring(2))
         : path;
-    if (!resolved.startsWith('/')) {
+    if (!PathText.isLocalAbsolute(resolved)) {
       final base = tab?.location.isNative == true ? tab!.location.path : home;
-      await _active.open(Location.native('$base/$resolved'));
+      await _active.open(Location.native(PathText.join(base, resolved)));
       return;
     }
     if (widget.files.isArchive(resolved) &&
@@ -1283,64 +1283,6 @@ extension _WorkspaceActions on _WorkspaceScreenState {
       ),
     );
     _active.clearSelection();
-  });
-
-  // ─── Clipboard ───
-
-  Future<void> _copyPaths() => _copyText(
-    (t) => _shownPath(t.path),
-    notice: _l10n.noticePathsCopied,
-  );
-
-  Future<void> _copyText(
-    String Function(FileEntry entry) pick, {
-    required String Function(int count) notice,
-    bool single = false,
-  }) => _platformGuarded(() async {
-    final targets = _targetsOrNotice();
-    if (targets.isEmpty) return;
-    final items = single ? [targets.first] : targets;
-    await Clipboard.setData(ClipboardData(text: items.map(pick).join('\n')));
-    if (mounted) {
-      showAppNotice(context, notice(items.length));
-    }
-  });
-
-  Future<void> _pasteItems({required bool move}) => _guarded(() async {
-    final tab = _tab;
-    if (tab == null || !(tab.location.isNative || tab.location.isRemote)) {
-      showAppNotice(context, _l10n.noticeNotInArchive);
-      return;
-    }
-    final data = await Clipboard.getData(Clipboard.kTextPlain);
-    final lines = (data?.text ?? '')
-        .split('\n')
-        .map((l) => l.trim())
-        .where((l) => l.startsWith('/'))
-        .toList();
-    final paths = <String>[];
-    for (final line in lines) {
-      try {
-        await widget.files.stat(line);
-        paths.add(line);
-      } on FerryxException {
-        // Not a path on this machine.
-      }
-    }
-    if (paths.isEmpty) {
-      if (mounted) showAppNotice(context, _l10n.noticeClipboardEmpty);
-      return;
-    }
-    await widget.operations.start(
-      OperationRequest(
-        kind: move ? OpKind.move : OpKind.copy,
-        sources: paths,
-        destination: tab.location.path,
-        preserveAttributes: _prefs.preserveAttributes,
-        verify: _prefs.verifyCopies && !tab.location.isRemote,
-        destinationServer: tab.location.server,
-      ),
-    );
   });
 
   // ─── Selection ───

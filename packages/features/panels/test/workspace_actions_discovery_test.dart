@@ -13,6 +13,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:panels_feature/panels_feature.dart';
 import 'package:shortcuts/shortcuts.dart';
 
+import 'package:panels_feature/src/panel/panel_row.dart';
+
 import 'support/workspace_harness.dart';
 
 enum _Selection {
@@ -83,7 +85,7 @@ void main() {
       for (final name in ['a.txt', 'b.txt']) {
         await tester.tap(
           find.byWidgetPredicate(
-            (widget) => widget is AppMiddleEllipsis && widget.text == name,
+            (widget) => widget is RowName && widget.entry.name == name,
           ),
         );
         await h.settle(tester);

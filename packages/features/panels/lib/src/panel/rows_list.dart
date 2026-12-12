@@ -42,29 +42,88 @@ class RenameSpec {
   final ShortcutMap shortcutMap;
 }
 
-/// The look of row [index] of [tab] in a panel that is [active] (its
-/// flag and the focus area's together); [dropRow] names the folder row
-/// files hang over.
-RowLook rowLookOf(
-  PanelTabState tab,
-  int index, {
-  required bool active,
-  String? dropRow,
-  DateTime? now,
-}) {
-  final entry = tab.rows[index];
-  return RowLook(
-    cursor: index == tab.cursor,
-    active: active,
-    selected: tab.selected.contains(entry.key),
-    match: tab.matches[entry.key],
-    dimmed:
-        tab.quickSearch.isNotEmpty &&
-        !entry.isParent &&
-        !tab.matches.containsKey(entry.key),
-    dropTarget: dropRow != null && entry.key == dropRow,
-    recentAge: recentEntryAge(entry, now ?? DateTime.now()),
-  );
+/// Keep the viewport mounted while the cursor, selection or drop target moves.
+/// Each mounted cell listens to its own index. A new listing or layout instead
+/// updates the list delegate, which supplies fresh cells with the new indices.
+class RowViewport extends InheritedModel<int> {
+  const RowViewport({
+    required this.tab,
+    required this.active,
+    required this.dropRow,
+    required this.configuration,
+    required super.child,
+    super.key,
+  });
+
+  final PanelTabState tab;
+  final bool active;
+  final String? dropRow;
+  final Record configuration;
+
+  static const _layout = -1;
+
+  static void watchLayout(BuildContext context) {
+    InheritedModel.inheritFrom<RowViewport>(context, aspect: _layout);
+  }
+
+  static RowLook lookOf(BuildContext context, int index) {
+    final view = InheritedModel.inheritFrom<RowViewport>(
+      context,
+      aspect: index,
+    )!;
+    final tab = view.tab;
+    final entry = tab.rows[index];
+    return RowLook(
+      cursor: index == tab.cursor,
+      active: view.active,
+      selected: tab.selected.contains(entry.key),
+      match: tab.matches[entry.key],
+      dimmed:
+          tab.quickSearch.isNotEmpty &&
+          !entry.isParent &&
+          !tab.matches.containsKey(entry.key),
+      dropTarget: entry.key == view.dropRow,
+      recentAge: recentEntryAge(entry, RecentEntriesClock.nowOf(context)),
+    );
+  }
+
+  bool _layoutChanged(RowViewport old) =>
+      !identical(tab.rows, old.tab.rows) ||
+      tab.id != old.tab.id ||
+      tab.location != old.tab.location ||
+      tab.renaming != old.tab.renaming ||
+      tab.sort != old.tab.sort ||
+      tab.isFlat != old.tab.isFlat ||
+      (tab.listing == null) != (old.tab.listing == null) ||
+      configuration != old.configuration;
+
+  @override
+  bool updateShouldNotify(RowViewport old) =>
+      active != old.active ||
+      dropRow != old.dropRow ||
+      !identical(tab, old.tab) ||
+      configuration != old.configuration;
+
+  @override
+  bool updateShouldNotifyDependent(RowViewport old, Set<int> dependencies) {
+    if (dependencies.contains(_layout)) return _layoutChanged(old);
+    if (!identical(tab.rows, old.tab.rows)) return false;
+    for (final i in dependencies) {
+      final entry = tab.rows[i];
+      final key = entry.key;
+      final cursor = i == tab.cursor;
+      final selected = tab.selected.contains(key);
+      if (cursor != (i == old.tab.cursor) ||
+          selected != old.tab.selected.contains(key) ||
+          (active != old.active && (cursor || selected)) ||
+          (key == dropRow) != (key == old.dropRow) ||
+          !identical(tab.matches[key], old.tab.matches[key]) ||
+          tab.quickSearch.isEmpty != old.tab.quickSearch.isEmpty) {
+        return true;
+      }
+    }
+    return false;
+  }
 }
 
 /// A row's gestures with what dragging adds: the row as a drag source
@@ -257,96 +316,110 @@ class _RowsListState extends State<RowsList> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final height = panelRowHeight(context);
-    final active = widget.active && AppFocusArea.activeOf(context);
-    final wantedColumns = widget.layout.columns
-        .where((c) => c != ListColumn.name)
-        .toList();
-    final wanted = [for (final c in wantedColumns) columnWidth(context, c)];
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final layout = (constraints.biggest, height);
-        if (layout != _layout) {
-          _layout = layout;
-          _jumpNextReveal = true;
-          _follow.schedule(_reveal);
-        }
-        final (columns, widths) = _fitColumns(
-          context,
-          wantedColumns,
-          wanted,
-          constraints.maxWidth,
-        );
-        final rowsPerPage =
-            ((constraints.maxHeight - height - 2 * rowsInset) / height)
-                .floor()
-                .clamp(1, 1 << 20);
-        _rowsPerPage = rowsPerPage;
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          widget.onGeometry(
-            PanelGeometry(
-              rowsPerPage: rowsPerPage,
-              rowsPerColumn: 1,
-              firstVisibleRow: _firstVisible,
-            ),
+  Widget build(BuildContext context) => RowViewport(
+    tab: widget.tab,
+    active: widget.active && AppFocusArea.activeOf(context),
+    dropRow: widget.dropRow,
+    configuration: (
+      widget.layout,
+      widget.callbacks,
+      widget.cursorKey,
+      widget.rename.caret,
+      widget.rename.shortcutMap,
+    ),
+    child: _viewport,
+  );
+
+  late final _viewport = Builder(
+    builder: (context) {
+      RowViewport.watchLayout(context);
+      final height = panelRowHeight(context);
+      final wantedColumns = widget.layout.columns
+          .where((c) => c != ListColumn.name)
+          .toList();
+      final wanted = [for (final c in wantedColumns) columnWidth(context, c)];
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          final layout = (constraints.biggest, height);
+          if (layout != _layout) {
+            _layout = layout;
+            _jumpNextReveal = true;
+            _follow.schedule(_reveal);
+          }
+          final (columns, widths) = _fitColumns(
+            context,
+            wantedColumns,
+            wanted,
+            constraints.maxWidth,
           );
-        });
-        return Column(
-          children: [
-            RowsHeader(
-              columns: columns,
-              widths: widths,
-              sort: widget.tab.sort,
-              onSort: widget.onSort,
-              height: height,
-            ),
-            Expanded(
-              child: widget.tab.rows.isEmpty
-                  ? EmptyRows(read: widget.tab.listing != null)
-                  : NotificationListener<UserScrollNotification>(
-                      onNotification: _follow.onUserScroll,
-                      child: AppScrollbar(
-                        controller: _scroll,
-                        child: ListView.builder(
+          final rowsPerPage =
+              ((constraints.maxHeight - height - 2 * rowsInset) / height)
+                  .floor()
+                  .clamp(1, 1 << 20);
+          _rowsPerPage = rowsPerPage;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            widget.onGeometry(
+              PanelGeometry(
+                rowsPerPage: rowsPerPage,
+                rowsPerColumn: 1,
+                firstVisibleRow: _firstVisible,
+              ),
+            );
+          });
+          return Column(
+            children: [
+              RowsHeader(
+                columns: columns,
+                widths: widths,
+                sort: widget.tab.sort,
+                onSort: (field) => widget.onSort(field),
+                height: height,
+              ),
+              Expanded(
+                child: widget.tab.rows.isEmpty
+                    ? EmptyRows(read: widget.tab.listing != null)
+                    : NotificationListener<UserScrollNotification>(
+                        onNotification: _follow.onUserScroll,
+                        child: AppScrollbar(
                           controller: _scroll,
-                          padding: const EdgeInsets.symmetric(
-                            vertical: rowsInset,
-                          ),
-                          itemExtent: height,
-                          itemCount: widget.tab.rows.length,
-                          addRepaintBoundaries: false,
-                          itemBuilder: (context, index) => _ListRow(
-                            key: ValueKey(widget.tab.rows[index].key),
-                            index: index,
-                            entry: widget.tab.rows[index],
-                            columns: columns,
-                            widths: widths,
-                            look: rowLookOf(
-                              widget.tab,
-                              index,
-                              active: active,
-                              dropRow: widget.dropRow,
-                              now: RecentEntriesClock.nowOf(context),
+                          child: ListView.builder(
+                            controller: _scroll,
+                            padding: const EdgeInsets.symmetric(
+                              vertical: rowsInset,
                             ),
-                            location: widget.tab.location,
-                            renaming: widget.tab.renaming == index,
-                            rename: widget.rename,
-                            callbacks: widget.callbacks,
-                            height: height,
-                            cursorKey: index == widget.tab.cursor
-                                ? widget.cursorKey
-                                : null,
+                            itemExtent: height,
+                            itemCount: widget.tab.rows.length,
+                            itemBuilder: (context, index) => Builder(
+                              key: ValueKey(widget.tab.rows[index].key),
+                              builder: (context) {
+                                final look = RowViewport.lookOf(context, index);
+                                return _ListRow(
+                                  index: index,
+                                  entry: widget.tab.rows[index],
+                                  columns: columns,
+                                  widths: widths,
+                                  look: look,
+                                  location: widget.tab.location,
+                                  renaming: widget.tab.renaming == index,
+                                  rename: widget.rename,
+                                  callbacks: widget.callbacks,
+                                  height: height,
+                                  cursorKey: look.cursor
+                                      ? widget.cursorKey
+                                      : null,
+                                );
+                              },
+                            ),
                           ),
                         ),
                       ),
-                    ),
-            ),
-          ],
-        );
-      },
-    );
-  }
+              ),
+            ],
+          );
+        },
+      );
+    },
+  );
 }
 
 /// The column headers, each a button that sorts by its column; the
@@ -364,7 +437,6 @@ class _ListRow extends StatelessWidget {
     required this.height,
     required this.cursorKey,
     required this.location,
-    super.key,
   });
 
   final int index;
@@ -385,7 +457,9 @@ class _ListRow extends StatelessWidget {
     final secondary = look.secondary(colors);
     return Semantics(
       button: true,
-      selected: look.selected || look.cursor,
+      selected: look.selected,
+      focusable: true,
+      focused: look.active && look.cursor,
       label: rowSemanticsLabel(context, entry),
       child: HintTarget(
         onActivate: () => callbacks.onDoubleTap(index),

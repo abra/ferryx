@@ -87,7 +87,7 @@ void main() {
       }
 
       expectDates();
-      expect(find.byType(RecentEntriesLegend), findsNWidgets(2));
+      expect(find.byType(RecentEntriesLegend), findsOneWidget);
       // Dynamic Brief must use the same fills without invalidating widths.
       await h.press(tester, LogicalKeyboardKey.digit2, control: true);
       expect(find.byType(RowsBrief), findsOneWidget);
@@ -100,17 +100,17 @@ void main() {
       expect(look('new.txt').selected, isTrue);
       expect(look('new.txt').background(colors), colors.accentSoft);
       expect(RowsBrief.debugMeasures, measured);
-      // The selection total keeps its place; the idle panel keeps its legend.
-      expect(find.byType(RecentEntriesLegend), findsOneWidget);
+      // Only the active folder has recent entries.
+      expect(find.byType(RecentEntriesLegend), findsNothing);
       await h.press(tester, LogicalKeyboardKey.tab);
       expect(look('new.txt').background(colors), colors.selectionMuted);
       await h.press(tester, LogicalKeyboardKey.tab);
       await h.press(tester, LogicalKeyboardKey.escape);
-      expect(find.byType(RecentEntriesLegend), findsNWidgets(2));
-      await h.press(tester, LogicalKeyboardKey.slash, character: '/');
       expect(find.byType(RecentEntriesLegend), findsOneWidget);
+      await h.press(tester, LogicalKeyboardKey.slash, character: '/');
+      expect(find.byType(RecentEntriesLegend), findsNothing);
       await h.press(tester, LogicalKeyboardKey.escape);
-      expect(find.byType(RecentEntriesLegend), findsNWidgets(2));
+      expect(find.byType(RecentEntriesLegend), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }
@@ -126,27 +126,25 @@ void main() {
           locale: Locale(locale),
           textScale: scale,
         );
-        expect(find.byType(RecentEntriesLegend), findsNWidgets(2));
-        for (var index = 0; index < 2; index++) {
-          final legend = find.byType(RecentEntriesLegend).at(index);
-          for (final label
-              in locale == 'en'
-                  ? ['<1h', '<3h', '3–24h']
-                  : ['<1 ч', '<3 ч', '3–24 ч']) {
-            expect(
-              find.descendant(of: legend, matching: find.text(label)),
-              findsOneWidget,
-            );
-          }
-          final rect = tester.getRect(legend);
-          final footer = tester.getRect(
-            find.ancestor(
-              of: legend,
-              matching: find.byType(PanelFooter),
-            ),
+        expect(find.byType(RecentEntriesLegend), findsOneWidget);
+        final legend = find.byType(RecentEntriesLegend);
+        for (final label
+            in locale == 'en'
+                ? ['<1h', '1–3h', '3–24h']
+                : ['<1 ч', '1–3 ч', '3–24 ч']) {
+          expect(
+            find.descendant(of: legend, matching: find.text(label)),
+            findsOneWidget,
           );
-          expect(footer.contains(rect.center), isTrue);
         }
+        final rect = tester.getRect(legend);
+        final footer = tester.getRect(
+          find.ancestor(
+            of: legend,
+            matching: find.byType(PanelFooter),
+          ),
+        );
+        expect(footer.contains(rect.center), isTrue);
         expect(tester.takeException(), isNull);
       });
     }

@@ -1,7 +1,14 @@
 import 'package:equatable/equatable.dart';
 import 'package:meta/meta.dart';
+import 'package:path/path.dart' as path;
 
 import 'servers.dart';
+
+final _windowsRoot = RegExp(r'^(?:[A-Za-z]:[/\\]|\\\\[^/\\]+[/\\][^/\\]+)');
+
+/// A backslash inside a POSIX path is part of the name.
+path.Context localPaths(String value) =>
+    _windowsRoot.hasMatch(value) ? path.windows : path.posix;
 
 enum LocationKind {
   native,
@@ -64,6 +71,11 @@ class Location extends Equatable {
   /// system.
   String get name {
     if (isRemoteRoot) return ServerKey.parse(server!)?.host ?? server!;
+    if (isNative || isArchiveRoot) {
+      final value = archive ?? path;
+      if (value.isEmpty) return '/';
+      return localPaths(value).basename(value);
+    }
     final text = isRemote ? path : display;
     if (text == '/' || text.isEmpty) return '/';
     final trimmed = text.endsWith('/')
@@ -100,7 +112,7 @@ class Location extends Equatable {
 
   Location join(String name) => switch (kind) {
     LocationKind.native => Location.native(
-      path.endsWith('/') ? '$path$name' : '$path/$name',
+      localPaths(path).join(path, name),
     ),
     LocationKind.archive => Location.inArchive(
       archive: archive!,
@@ -123,6 +135,11 @@ class Location extends Equatable {
 
   static String? _parentPath(String path) {
     if (path == '/' || path.isEmpty) return null;
+    final paths = localPaths(path);
+    if (paths.separator == r'\') {
+      if (paths.equals(path, paths.rootPrefix(path))) return null;
+      return paths.dirname(path);
+    }
     final trimmed = path.endsWith('/') && path.length > 1
         ? path.substring(0, path.length - 1)
         : path;

@@ -276,6 +276,7 @@ d.DuplicatesUpdate duplicatesUpdateFromView(rust.DuplicatesUpdateView view) =>
               for (final f in g.files)
                 d.DuplicateFile(
                   path: f.path,
+                  version: f.version,
                   modified: dateTimeFromMs(f.modifiedMs),
                 ),
             ],

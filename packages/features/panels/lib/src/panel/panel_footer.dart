@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'panel_row.dart';
 import 'panel_state.dart';
+import 'recent_entries.dart';
 import 'recent_entries_legend.dart';
 
 /// What Vim mode shows in the footer: the mode's name, the keys that
@@ -98,6 +99,7 @@ class PanelFooter extends StatelessWidget {
     final flat = tab.flat;
     final right = [
       ?shelfNote,
+      if (flat != null && flat.skipped > 0) l10n.flatSkipped(flat.skipped),
       if (tab.listing?.omittedNames == true) l10n.panelUnrepresentableNames,
       if (position != null)
         l10n.itemPosition(position, count, capped: flat?.capped == true)
@@ -187,6 +189,11 @@ class _BrowsingStatus extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final entry = focused;
+    if (!RecentEntriesClock.hasRecent(context)) {
+      return entry == null || entry.isParent
+          ? const SizedBox.shrink()
+          : _FocusedDetails(entry: entry, style: style);
+    }
     if (entry == null || entry.isParent) return const RecentEntriesLegend();
     return LayoutBuilder(
       builder: (context, constraints) {

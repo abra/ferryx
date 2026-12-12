@@ -131,6 +131,30 @@ void main() {
     },
   );
 
+  test(
+    'progress updates the full list and only the affected visible stack',
+    () {
+      final cards = start();
+      for (var i = 1; i <= 5; i++) {
+        progress.add(_report(i));
+      }
+      var all = 0, window = 0, left = 0;
+      cards.addListener(() => all++);
+      cards.stackChanges(null).addListener(() => window++);
+      cards.stackChanges(PanelSide.left).addListener(() => left++);
+      progress.add(_report(1, bytes: 50));
+      expect((all, window, left), (1, 0, 0));
+      expect(cards.operations.first.bytesDone, 50);
+      progress.add(_report(5, bytes: 25));
+      expect((all, window, left), (2, 1, 0));
+      cards.setPanel(5, PanelSide.left);
+      progress.add(_report(5, bytes: 30));
+      expect((all, window, left), (4, 2, 2));
+      progress.add(_report(1, bytes: 60));
+      expect((all, window, left), (5, 3, 2));
+    },
+  );
+
   testWidgets(
     'routes panel operations through completion and cleans up ownership',
     (

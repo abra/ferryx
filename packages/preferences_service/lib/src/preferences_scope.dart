@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import 'preferences.dart';
 import 'preferences_service.dart';
 
+enum _Aspect { theme, locale, app }
+
 /// Rebuilds dependents whenever the [PreferencesService] snapshot changes.
 ///
 /// Read with [PreferencesScope.of] (rebuilds on any change) or the typed
@@ -23,18 +25,28 @@ class PreferencesScope extends StatefulWidget {
       .dependOnInheritedWidgetOfExactType<_PreferencesInherited>()!
       .preferences;
 
+  static Preferences _watch(BuildContext context, _Aspect aspect) =>
+      InheritedModel.inheritFrom<_PreferencesInherited>(
+        context,
+        aspect: aspect,
+      )!.preferences;
+
+  /// Text scale, key hints and the global shortcut table used by the app.
+  static Preferences appOf(BuildContext context) =>
+      _watch(context, _Aspect.app);
+
   static PreferencesService serviceOf(BuildContext context) =>
       context.getInheritedWidgetOfExactType<_PreferencesInherited>()!.service;
 
   static ThemeMode themeModeOf(BuildContext context) =>
-      switch (of(context).themeMode) {
+      switch (_watch(context, _Aspect.theme).themeMode) {
         AppThemeMode.system => ThemeMode.system,
         AppThemeMode.light => ThemeMode.light,
         AppThemeMode.dark => ThemeMode.dark,
       };
 
   static Locale? localeOf(BuildContext context) {
-    final code = of(context).localeCode;
+    final code = _watch(context, _Aspect.locale).localeCode;
     return code == null ? null : Locale(code);
   }
 
@@ -82,7 +94,7 @@ class _PreferencesScopeState extends State<PreferencesScope> {
   );
 }
 
-class _PreferencesInherited extends InheritedWidget {
+class _PreferencesInherited extends InheritedModel<_Aspect> {
   const _PreferencesInherited({
     required this.preferences,
     required this.service,
@@ -94,5 +106,26 @@ class _PreferencesInherited extends InheritedWidget {
 
   @override
   bool updateShouldNotify(_PreferencesInherited oldWidget) =>
+      !identical(service, oldWidget.service) ||
       preferences != oldWidget.preferences;
+
+  @override
+  bool updateShouldNotifyDependent(
+    _PreferencesInherited old,
+    Set<_Aspect> aspects,
+  ) {
+    if (!identical(service, old.service)) return true;
+    final a = old.preferences, b = preferences;
+    return aspects.any(
+      (aspect) => switch (aspect) {
+        _Aspect.theme => a.themeMode != b.themeMode,
+        _Aspect.locale => a.localeCode != b.localeCode,
+        _Aspect.app =>
+          a.textScale != b.textScale ||
+              a.showKeyHints != b.showKeyHints ||
+              a.vimMode != b.vimMode ||
+              !identical(a.shortcutOverrides, b.shortcutOverrides),
+      },
+    );
+  }
 }

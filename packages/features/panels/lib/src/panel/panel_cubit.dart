@@ -59,7 +59,8 @@ class PanelCubit extends Cubit<PanelState> {
   final PanelSide side;
   final FindService? _find;
   final _searchTasks = <String, TaskSession<FindUpdate>>{};
-  final _searchHits = <String, List<FindHit>>{};
+  final _searchHits =
+      <String, ({List<FindHit> hits, List<FileEntry> entries})>{};
   final _searchSorts = <String, int>{};
   int _searchGeneration = 0;
   void _emitSearchState(PanelState next) {
@@ -525,6 +526,7 @@ class PanelCubit extends Cubit<PanelState> {
     PanelTabState tab, {
     String? focusName,
     bool fresh = false,
+    bool reveal = true,
   }) {
     final entries = tab.listing?.entries ?? const [];
     final where = _p.quickSearchWhere;
@@ -599,7 +601,7 @@ class PanelCubit extends Cubit<PanelState> {
       matches: matches,
       cursor: cursor,
       selected: selected,
-      scrollRequest: tab.scrollRequest + 1,
+      scrollRequest: reveal ? tab.scrollRequest + 1 : null,
     );
   }
 
@@ -740,6 +742,8 @@ class PanelCubit extends Cubit<PanelState> {
               ),
               clearError: true,
             ),
+            // A watcher event should not undo the user's manual scroll.
+            reveal: false,
           ),
         ),
       );
@@ -1033,8 +1037,19 @@ class PanelCubit extends Cubit<PanelState> {
 
   void moveCursor(int delta, {bool selecting = false}) {
     final tab = state.active;
-    if (tab == null) return;
-    moveCursorTo(math.max(tab.cursor, 0) + delta, selecting: selecting);
+    if (tab == null || tab.rows.isEmpty) return;
+    final target = math.max(tab.cursor, 0) + delta;
+    if (!selecting &&
+        tab.renaming == null &&
+        tab.visualAnchor == null &&
+        tab.rangeSelecting == null &&
+        tab.scrollAlign == ScrollAlign.reveal &&
+        tab.cursor >= geometry.firstVisibleRow &&
+        tab.cursor < geometry.firstVisibleRow + geometry.rowsPerPage &&
+        target.clamp(0, tab.rows.length - 1) == tab.cursor) {
+      return;
+    }
+    moveCursorTo(target, selecting: selecting);
   }
 
   void moveFirst({bool selecting = false}) =>
@@ -1700,6 +1715,7 @@ class PanelCubit extends Cubit<PanelState> {
                 refreshing: true,
                 count: current.flat!.count,
                 capped: current.flat!.capped,
+                skipped: current.flat!.skipped,
                 walked: current.flat!.walked,
               ),
             ),
@@ -1729,8 +1745,28 @@ class PanelCubit extends Cubit<PanelState> {
           ),
         );
       }
+      var ended = false;
+      void receive(FlatBatch batch) {
+        if (ended || isClosed) return;
+        ended = batch.done;
+        unawaited(_onFlatBatch(tab.id, batch));
+      }
+
+      void failed(Object error) => receive(
+        FlatBatch(
+          generation: start.generation,
+          done: true,
+          error: error is FerryxException
+              ? error
+              : FerryxException(FerryxErrorKind.io, error.toString()),
+        ),
+      );
       _flatWalks[tab.id] = start.batches.listen(
-        (batch) => unawaited(_onFlatBatch(tab.id, batch)),
+        receive,
+        onError: failed,
+        onDone: () {
+          if (!ended) failed(const FerryxException(FerryxErrorKind.io, ''));
+        },
       );
     } on FerryxException catch (error, stackTrace) {
       logger.warn(
@@ -1776,6 +1812,26 @@ class PanelCubit extends Cubit<PanelState> {
     final tab = state.tabs[index];
     final flat = tab.flat;
     if (flat == null || flat.generation != batch.generation) return;
+    if (batch.error case final error?) {
+      emit(
+        state.withTab(
+          index,
+          tab.copyWith(
+            loading: false,
+            error: error,
+            flat: flat.copyWith(
+              walking: false,
+              refreshing: false,
+              again: false,
+              count: flat.walked.length,
+              pending: const [],
+            ),
+          ),
+        ),
+      );
+      await _stopFlat(id);
+      return;
+    }
     if (batch.done) {
       await _finishFlat(id, batch);
       return;
@@ -1801,13 +1857,30 @@ class PanelCubit extends Cubit<PanelState> {
   /// matched against the quick search.
   PanelTabState _appendFlat(PanelTabState tab, FlatView flat, FlatBatch batch) {
     final walked = [...flat.walked, ...batch.entries];
+    return _appendRows(tab, batch.entries, walked).copyWith(
+      flat: flat.copyWith(walked: walked, count: batch.count),
+    );
+  }
+
+  PanelTabState _appendRows(
+    PanelTabState tab,
+    List<FileEntry> incoming,
+    List<FileEntry> all,
+  ) {
+    if (tab.quickSearch.isEmpty) {
+      return tab.copyWith(
+        listing: tab.listing?.copyWith(entries: all),
+        rows: all,
+        cursor: tab.cursor < 0 && all.isNotEmpty ? 0 : null,
+      );
+    }
     final where = _p.quickSearchWhere;
     final onlyMatching = _p.quickSearchOnlyMatching;
     final query = FoldedText(tab.quickSearch);
     Map<String, List<(int, int)>>? matches;
     final added = <FileEntry>[];
-    for (final entry in batch.entries) {
-      if (tab.quickSearch.isNotEmpty && !entry.isParent) {
+    for (final entry in incoming) {
+      if (!entry.isParent) {
         final ranges = quickMatchFolded(
           query,
           _folded[entry] ??= FoldedText(entry.name),
@@ -1823,11 +1896,10 @@ class PanelCubit extends Cubit<PanelState> {
     }
     final rows = [...tab.rows, ...added];
     return tab.copyWith(
-      listing: tab.listing?.copyWith(entries: walked),
+      listing: tab.listing?.copyWith(entries: all),
       rows: rows,
       matches: matches,
       cursor: tab.cursor < 0 && rows.isNotEmpty ? 0 : null,
-      flat: flat.copyWith(walked: walked, count: batch.count),
     );
   }
 
@@ -1860,8 +1932,10 @@ class PanelCubit extends Cubit<PanelState> {
               walking: false,
               count: batch.count,
               capped: batch.capped,
+              skipped: batch.skipped,
               walked: _keepTags(tab.listing, walked),
             ),
+            clearError: true,
             loading: false,
           ),
           focusName: tab.pendingFocusName,

@@ -11,7 +11,7 @@
 //! comparison saw. [`compare_pairs`] compares files byte for byte for the
 //! panels' Compare Folders.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -354,41 +354,56 @@ impl TreeWalk<'_> {
     }
 }
 
+pub fn comparison_key(name: &str, case_sensitive: bool) -> String {
+    let key = if name.is_ascii() { name.to_owned() } else { name.nfc().collect::<String>() };
+    if case_sensitive {
+        key
+    } else {
+        key.to_lowercase()
+    }
+}
+
 /// The two sides' items paired by name: exactly first, then (unless
 /// `case_sensitive`) ignoring case; Unicode composed and decomposed forms
 /// are one name. In natural name order.
 fn pair(left: Vec<Item>, right: Vec<Item>, case_sensitive: bool) -> Vec<(Option<Item>, Option<Item>)> {
-    // ASCII has one form only.
-    let key = |name: &str| if name.is_ascii() { name.to_string() } else { name.nfc().collect::<String>() };
     let mut right_slots: Vec<Option<Item>> = right.into_iter().map(Some).collect();
-    let mut exact: HashMap<String, usize> = HashMap::new();
-    for (i, item) in right_slots.iter().enumerate() {
-        if let Some(item) = item {
-            exact.insert(key(&item.name), i);
-        }
-    }
-    let mut out: Vec<(Option<Item>, Option<Item>)> = Vec::new();
-    let mut unmatched: Vec<Item> = Vec::new();
+    let exact: HashMap<String, usize> =
+        right_slots.iter().flatten().enumerate().map(|(i, item)| (item.name.clone(), i)).collect();
+    let mut out = Vec::new();
+    let mut unmatched = Vec::new();
     for item in left {
-        match exact.get(&key(&item.name)).copied() {
-            Some(i) if right_slots[i].is_some() => out.push((Some(item), right_slots[i].take())),
-            _ => unmatched.push(item),
+        match exact.get(&item.name).and_then(|&i| right_slots[i].take()) {
+            Some(other) => out.push((Some(item), Some(other))),
+            None => unmatched.push(item),
         }
     }
-    if !case_sensitive && !unmatched.is_empty() {
-        let mut folded: HashMap<String, Vec<usize>> = HashMap::new();
+    if !unmatched.is_empty()
+        && (!case_sensitive
+            || unmatched.iter().any(|item| !item.name.is_ascii())
+            || right_slots.iter().flatten().any(|item| !item.name.is_ascii()))
+    {
+        // Never guess a target if distinct on-disk names share a key.
+        let mut slots = HashMap::new();
         for (i, item) in right_slots.iter().enumerate() {
             if let Some(item) = item {
-                folded.entry(key(&item.name).to_lowercase()).or_default().push(i);
+                slots
+                    .entry(comparison_key(&item.name, case_sensitive))
+                    .and_modify(|s| *s = None)
+                    .or_insert(Some(i));
+            }
+        }
+        let mut seen = HashSet::new();
+        for item in &unmatched {
+            let key = comparison_key(&item.name, case_sensitive);
+            if slots.contains_key(&key) && !seen.insert(key.clone()) {
+                slots.remove(&key);
             }
         }
         for item in std::mem::take(&mut unmatched) {
-            let slot = folded.get_mut(&key(&item.name).to_lowercase()).and_then(|slots| {
-                slots.iter().position(|&i| right_slots[i].is_some()).map(|p| slots.remove(p))
-            });
-            match slot {
-                Some(i) => out.push((Some(item), right_slots[i].take())),
-                None => unmatched.push(item),
+            match slots.remove(&comparison_key(&item.name, case_sensitive)) {
+                Some(Some(i)) => out.push((Some(item), right_slots[i].take())),
+                _ => unmatched.push(item),
             }
         }
     }
@@ -1123,6 +1138,9 @@ mod tests {
         );
         let apart = pair(vec![item("file2")], vec![item("FILE2")], true);
         assert_eq!(apart.len(), 2);
+        let exact = pair(vec![item("é")], vec![item("é"), item("e\u{301}")], true);
+        assert!(exact.iter().any(|(l, r)| l.is_some() && r.as_ref().is_some_and(|item| item.name == "é")));
+        assert_eq!(pair(vec![item("Aa"), item("aA")], vec![item("AA")], false).len(), 3);
     }
 
     /// Times comparing two generated trees, names only and with the

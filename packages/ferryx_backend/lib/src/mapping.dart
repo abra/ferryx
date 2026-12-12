@@ -507,6 +507,15 @@ d.FlatBatch flatBatchFromView(rust.FlatBatchView view) => d.FlatBatch(
   done: view.done,
   count: view.count,
   capped: view.capped,
+  skipped: view.skipped,
+  error: switch (view.error) {
+    null => null,
+    final error => d.FerryxException(
+      errorKindFromView(error.kind),
+      error.message,
+      path: error.path,
+    ),
+  },
 );
 
 // ─── Tags and capabilities ───

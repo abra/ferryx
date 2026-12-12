@@ -44,7 +44,7 @@ class PanelSearchBar extends StatelessWidget {
         ),
         leading: [
           if (search.running)
-            const AppSpinner(size: AppIconSize.xs)
+            const RepaintBoundary(child: AppSpinner(size: AppIconSize.xs))
           else
             Icon(
               search.capped ? AppIcons.warning : AppIcons.search,

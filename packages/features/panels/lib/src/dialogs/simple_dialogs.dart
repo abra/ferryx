@@ -151,7 +151,7 @@ class _TextDialogState extends State<_TextDialog> {
   }
 
   void _submit() {
-    final text = _controller.text.trim();
+    final text = _controller.text;
     if (text.isEmpty) return;
     Navigator.of(context).pop(text);
   }

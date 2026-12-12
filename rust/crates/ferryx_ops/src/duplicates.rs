@@ -21,6 +21,7 @@ use walkdir::WalkDir;
 
 use crate::checksum::name_filter;
 use crate::hashing::{self, Algorithm};
+use crate::identity::FileIdentity;
 use crate::sync;
 
 /// What the start hash reads of each file.
@@ -69,6 +70,7 @@ pub struct DuplicatesProgress {
 pub struct DuplicateFile {
     pub path: PathBuf,
     pub modified_ms: Option<i64>,
+    pub version: Option<String>,
 }
 
 /// Files with the same contents.
@@ -97,7 +99,8 @@ pub struct DuplicatesStats {
 struct Found {
     path: PathBuf,
     size: u64,
-    modified_ms: Option<i64>,
+    modified: Option<std::time::SystemTime>,
+    identity: Option<FileIdentity>,
 }
 
 /// Runs the search; `on_group` gets each group as it is settled,
@@ -162,7 +165,11 @@ pub fn run(
             by_size.entry(meta.len()).or_default().push(Found {
                 path: entry.into_path(),
                 size: meta.len(),
-                modified_ms: meta.modified().ok().and_then(ferryx_vfs::native::system_time_ms),
+                modified: meta.modified().ok(),
+                #[cfg(unix)]
+                identity: Some(FileIdentity::from_metadata(&meta)),
+                #[cfg(not(unix))]
+                identity: None,
             });
         }
     }
@@ -173,6 +180,8 @@ pub fn run(
     let mut sizes: Vec<u64> = by_size.iter().filter(|(_, v)| v.len() > 1).map(|(s, _)| *s).collect();
     sizes.sort_unstable_by(|a, b| b.cmp(a));
     let candidates: Vec<Found> = sizes.iter().flat_map(|s| by_size.remove(s).unwrap_or_default()).collect();
+    #[cfg(not(unix))]
+    let mut candidates = candidates;
     drop(by_size);
     progress.phase = Some(Phase::Comparing);
     progress.candidates = candidates.len() as u64;
@@ -185,7 +194,11 @@ pub fn run(
             size: files[0].size,
             files: files
                 .into_iter()
-                .map(|f| DuplicateFile { path: f.path.clone(), modified_ms: f.modified_ms })
+                .map(|f| DuplicateFile {
+                    path: f.path.clone(),
+                    modified_ms: f.modified.and_then(ferryx_vfs::native::system_time_ms),
+                    version: f.identity.zip(f.modified).map(|(id, time)| id.version(f.size, time)),
+                })
                 .collect(),
         };
         stats.groups += 1;
@@ -206,6 +219,10 @@ pub fn run(
         let mut end = (start + CHUNK).min(candidates.len());
         while end < candidates.len() && candidates[end].size == candidates[end - 1].size {
             end += 1;
+        }
+        #[cfg(not(unix))]
+        for file in &mut candidates[start..end] {
+            file.identity = FileIdentity::of(&file.path).ok();
         }
         let chunk: Vec<&Found> = candidates[start..end].iter().collect();
         start = end;

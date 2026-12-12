@@ -18,6 +18,7 @@ class _Operations extends Mock implements OperationsService {}
 
 void main() {
   late _Service service;
+  late StreamController<OperationProgress> progress;
   late _Operations operations;
   late StreamController<DuplicatesUpdate> updates;
   final en = lookupFerryxLocalizations(const Locale('en'));
@@ -31,11 +32,16 @@ void main() {
 
   setUp(() {
     service = _Service();
+    progress = StreamController<OperationProgress>.broadcast();
+    addTearDown(progress.close);
     operations = _Operations();
     updates = StreamController<DuplicatesUpdate>.broadcast();
     when(() => service.updates).thenAnswer((_) => updates.stream);
     when(() => service.start(any())).thenAnswer((_) async => 1);
     when(() => service.cancel(any())).thenAnswer((_) async {});
+    when(() => service.unchanged(any())).thenAnswer((_) async => true);
+    when(() => operations.current).thenReturn({});
+    when(() => operations.progress).thenAnswer((_) => progress.stream);
     when(() => operations.start(any())).thenAnswer((_) async => 77);
   });
 
@@ -89,8 +95,16 @@ void main() {
           DuplicateGroup(
             size: 2048,
             files: [
-              DuplicateFile(path: '/home/a.jpg', modified: DateTime(2026)),
-              DuplicateFile(path: '/home/b.jpg', modified: DateTime(2025)),
+              DuplicateFile(
+                path: '/home/a.jpg',
+                version: 'a',
+                modified: DateTime(2026),
+              ),
+              DuplicateFile(
+                path: '/home/b.jpg',
+                version: 'b',
+                modified: DateTime(2025),
+              ),
             ],
           ),
         ],
@@ -157,9 +171,53 @@ void main() {
             as OperationRequest;
     expect(request.kind, OpKind.trash);
     expect(request.sources, ['/home/a.jpg']);
+    expect(request.sourceIdentities, ['a']);
+    expect(cubit.state.groups, hasLength(1));
+    expect(find.text(en.dupesTrashing), findsOneWidget);
+    progress.add(
+      const OperationProgress(id: 77, kind: OpKind.trash, state: OpState.done),
+    );
+    await tester.pumpAndSettle();
     // The group is down to one file: gone from the results.
     expect(cubit.state.groups, isEmpty);
   });
+
+  for (final changed in [true, false]) {
+    testWidgets('rescan on ${changed ? "changed copy" : "cancelled trash"}', (
+      tester,
+    ) async {
+      final cubit = await pump(tester);
+      await search(tester);
+      cubit.toggleMarks([1]);
+      await tester.pumpAndSettle();
+      expect(cubit.state.marked, hasLength(1));
+      when(() => service.unchanged(any())).thenAnswer((_) async => !changed);
+      await tester.tap(find.text(en.cmdMoveToTrash));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(en.cmdMoveToTrash).last);
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      final checked =
+          verify(() => service.unchanged(captureAny())).captured.single
+              as List<DuplicateFile>;
+      expect(checked, hasLength(2));
+      if (changed) {
+        verifyNever(() => operations.start(any()));
+      } else {
+        progress.add(
+          const OperationProgress(
+            id: 77,
+            kind: OpKind.trash,
+            state: OpState.cancelled,
+          ),
+        );
+        await tester.pump();
+      }
+      await tester.pump();
+      verify(() => service.start(any())).called(2);
+    });
+  }
 
   testWidgets('streamed groups keep the selected file when inserted ahead', (
     tester,

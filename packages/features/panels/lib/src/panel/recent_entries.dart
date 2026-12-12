@@ -41,6 +41,10 @@ class RecentEntriesClock extends StatefulWidget {
   final Widget child;
   final DateTime Function() now;
 
+  static bool hasRecent(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_RecentTime>()?.hasRecent ??
+      false;
+
   static DateTime nowOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<_RecentTime>()?.now ??
       DateTime.now();
@@ -128,14 +132,21 @@ class _RecentEntriesClockState extends State<RecentEntriesClock>
 
   @override
   Widget build(BuildContext context) =>
-      _RecentTime(now: _now, child: widget.child);
+      _RecentTime(now: _now, hasRecent: _dates.isNotEmpty, child: widget.child);
 }
 
 class _RecentTime extends InheritedWidget {
-  const _RecentTime({required this.now, required super.child});
+  const _RecentTime({
+    required this.now,
+    required this.hasRecent,
+    required super.child,
+  });
+
+  final bool hasRecent;
 
   final DateTime now;
 
   @override
-  bool updateShouldNotify(_RecentTime oldWidget) => now != oldWidget.now;
+  bool updateShouldNotify(_RecentTime oldWidget) =>
+      now != oldWidget.now || hasRecent != oldWidget.hasRecent;
 }

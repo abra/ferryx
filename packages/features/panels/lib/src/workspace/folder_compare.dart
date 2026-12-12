@@ -61,6 +61,7 @@ FolderComparison compareFolderEntries({
   required List<FileEntry> left,
   required List<FileEntry> right,
   required bool caseSensitive,
+  Map<String, String> unicodeKeys = const {},
   bool byContents = false,
   Duration tolerance = const Duration(seconds: 1),
 }) {
@@ -71,6 +72,7 @@ FolderComparison compareFolderEntries({
     left.where((e) => !e.isParent).toList(),
     right.where((e) => !e.isParent).toList(),
     caseSensitive: caseSensitive,
+    unicodeKeys: unicodeKeys,
   );
   for (final (l, r) in pairs) {
     if (l == null) {
@@ -126,6 +128,7 @@ List<(FileEntry?, FileEntry?)> pairByName(
   List<FileEntry> left,
   List<FileEntry> right, {
   required bool caseSensitive,
+  Map<String, String> unicodeKeys = const {},
 }) {
   final exact = <String, int>{};
   for (var i = 0; i < right.length; i++) {
@@ -140,18 +143,26 @@ List<(FileEntry?, FileEntry?)> pairByName(
       taken[j] = true;
     }
   }
-  if (!caseSensitive) {
-    final folded = <String, List<int>>{};
+  if (!caseSensitive || unicodeKeys.isNotEmpty) {
+    String key(String name) =>
+        unicodeKeys[name] ?? (caseSensitive ? name : name.toLowerCase());
+    final slots = <String, int?>{};
     for (var j = 0; j < right.length; j++) {
-      if (!taken[j]) {
-        folded.putIfAbsent(right[j].name.toLowerCase(), () => []).add(j);
-      }
+      if (taken[j]) continue;
+      final name = key(right[j].name);
+      slots[name] = slots.containsKey(name) ? null : j;
+    }
+    // As in the recursive comparison, only pair unique remaining keys.
+    final seen = <String>{};
+    for (var i = 0; i < left.length; i++) {
+      if (matched[i] != null) continue;
+      final name = key(left[i].name);
+      if (!seen.add(name)) slots.remove(name);
     }
     for (var i = 0; i < left.length; i++) {
       if (matched[i] != null) continue;
-      final slots = folded[left[i].name.toLowerCase()];
-      if (slots == null || slots.isEmpty) continue;
-      final j = slots.removeAt(0);
+      final j = slots[key(left[i].name)];
+      if (j == null) continue;
       matched[i] = j;
       taken[j] = true;
     }

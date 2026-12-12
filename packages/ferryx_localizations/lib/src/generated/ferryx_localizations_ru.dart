@@ -421,7 +421,7 @@ class FerryxLocalizationsRu extends FerryxLocalizations {
   String get panelRecentHour => '<1 ч';
 
   @override
-  String get panelRecentThreeHours => '<3 ч';
+  String get panelRecentThreeHours => '1–3 ч';
 
   @override
   String get panelRecentAdded => 'Добавлены:';
@@ -517,8 +517,8 @@ class FerryxLocalizationsRu extends FerryxLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Копировать объекты ($count) в',
-      one: 'Копировать «$name» в',
+      other: 'Копировать объекты ($count)',
+      one: 'Копировать «$name»',
     );
     return '$_temp0';
   }
@@ -528,8 +528,8 @@ class FerryxLocalizationsRu extends FerryxLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Переместить объекты ($count) в',
-      one: 'Переместить «$name» в',
+      other: 'Переместить объекты ($count)',
+      one: 'Переместить «$name»',
     );
     return '$_temp0';
   }
@@ -1254,6 +1254,64 @@ class FerryxLocalizationsRu extends FerryxLocalizations {
   String get noticeNotInArchive => 'Внутри архива недоступно';
 
   @override
+  String noticeFilesCopied(int count) {
+    return 'Скопировано в буфер обмена — $count';
+  }
+
+  @override
+  String transferSource(String folder) {
+    return 'Из папки $folder';
+  }
+
+  @override
+  String get transferCopy => 'Начать копирование';
+
+  @override
+  String get transferMove => 'Начать перемещение';
+
+  @override
+  String get copyOverwriteOlderNotice =>
+      'Более старые файлы будут заменены без запроса.';
+
+  @override
+  String get operationDetails => 'Подробности операции';
+
+  @override
+  String get copyDetails => 'Скопировать подробности';
+
+  @override
+  String get noticeInvalidPaths =>
+      'Проверьте все пути в буфере обмена. Операция не начата.';
+
+  @override
+  String get dupesChanged =>
+      'Файлы изменились или недоступны для проверки. Ничего не перемещено. Повторяем поиск…';
+
+  @override
+  String get dupesRetry =>
+      'Не все файлы перемещены в корзину. Повторяем поиск…';
+
+  @override
+  String get dupesTrashing => 'Перемещение в корзину…';
+
+  @override
+  String flatSkipped(int count) {
+    return 'Пропущено $count';
+  }
+
+  @override
+  String opsAll(int count) {
+    return 'Все операции ($count)';
+  }
+
+  @override
+  String get syncVisibleOnly => 'Синхронизация затронет только видимые строки';
+
+  @override
+  String get copyOverwriteNotice =>
+      'Существующие файлы будут заменены без запроса.';
+
+  @override
   String get noticeClipboardEmpty => 'В буфере обмена нет путей';
 
   @override
@@ -1954,7 +2012,7 @@ class FerryxLocalizationsRu extends FerryxLocalizations {
   String get editorMask => 'Маски файлов';
 
   @override
-  String get editorInTerminal => 'Запускать в терминале';
+  String get editorInTerminal => 'Запуск в терминале (недоступен)';
 
   @override
   String get editorsEmpty => 'Редакторов пока нет';
@@ -1970,7 +2028,7 @@ class FerryxLocalizationsRu extends FerryxLocalizations {
 
   @override
   String get toolsIntro =>
-      'Инструменты запускают программу с объектами панелей в аргументах: %p путь под курсором, %f его имя, %r папка панели, %P все выделенные пути, %-… то же для другой панели.';
+      'Здесь можно сохранить настройки инструментов. Запуск инструментов в этой версии недоступен.';
 
   @override
   String get toolTitle => 'Название';
@@ -1982,7 +2040,7 @@ class FerryxLocalizationsRu extends FerryxLocalizations {
   String get toolParameters => 'Аргументы';
 
   @override
-  String get toolInTerminal => 'Запускать в терминале';
+  String get toolInTerminal => 'Запуск в терминале (недоступен)';
 
   @override
   String get toolsEmpty => 'Инструментов пока нет';

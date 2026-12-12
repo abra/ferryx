@@ -104,16 +104,21 @@ pub fn walk(
     options: &FlatOptions,
     cancel: &AtomicBool,
     on_batch: &mut dyn FnMut(Vec<FlatRow>),
-) -> VfsResult<FlatEnd> {
+) -> VfsResult<(FlatEnd, usize)> {
     // The root itself must read: its error is the walk's.
     fs::read_dir(root).at(root)?;
     let show_hidden = options.show_hidden;
     let mut names = Names::default();
     let mut batcher = Batcher::new(on_batch);
-    let walker = WalkDir::new(root).follow_links(false).min_depth(1).into_iter().filter_entry(move |e| {
+    let skipped = std::cell::Cell::new(0);
+    let walker = WalkDir::new(root).follow_links(false).min_depth(1).into_iter().filter_entry(|e| {
         // A hidden folder is left out with what it holds; files are
         // judged below with their flags.
-        e.file_name().to_str().is_some() && (show_hidden || !e.file_type().is_dir() || !is_hidden_dir(e))
+        if e.file_name().to_str().is_none() {
+            skipped.set(skipped.get() + 1);
+            return false;
+        }
+        show_hidden || !e.file_type().is_dir() || !is_hidden_dir(e)
     });
     let mut end = FlatEnd::Done;
     for item in walker {
@@ -121,11 +126,17 @@ pub fn walk(
             end = FlatEnd::Cancelled;
             break;
         }
-        let Ok(item) = item else { continue };
+        let Ok(item) = item else {
+            skipped.set(skipped.get() + 1);
+            continue;
+        };
         if item.file_type().is_dir() {
             continue;
         }
-        let Ok(meta) = item.metadata() else { continue };
+        let Ok(meta) = item.metadata() else {
+            skipped.set(skipped.get() + 1);
+            continue;
+        };
         let name = item.file_name().to_string_lossy().into_owned();
         let entry = native::entry_from_metadata(name, item.path().to_path_buf(), &meta, &mut names);
         if entry.is_hidden && !show_hidden {
@@ -145,7 +156,7 @@ pub fn walk(
         }
     }
     batcher.flush();
-    Ok(end)
+    Ok((end, skipped.get()))
 }
 
 /// A folder is hidden by its dot or, on macOS, its hidden flag.
@@ -188,7 +199,7 @@ mod tests {
 
     fn rows(root: &Path, options: &FlatOptions) -> (Vec<(String, String)>, FlatEnd) {
         let mut all = Vec::new();
-        let end = walk(root, options, &AtomicBool::new(false), &mut |batch| {
+        let (end, _) = walk(root, options, &AtomicBool::new(false), &mut |batch| {
             all.extend(batch.into_iter().map(|(e, folder)| (folder, e.name)));
         })
         .unwrap();
@@ -230,7 +241,7 @@ mod tests {
         assert_eq!(all.len(), 2);
         assert_eq!(end, FlatEnd::Capped);
         let cancel = AtomicBool::new(true);
-        let end = walk(dir.path(), &FlatOptions::default(), &cancel, &mut |_| {}).unwrap();
+        let (end, _) = walk(dir.path(), &FlatOptions::default(), &cancel, &mut |_| {}).unwrap();
         assert_eq!(end, FlatEnd::Cancelled);
         assert!(walk(&dir.path().join("missing"), &FlatOptions::default(), &cancel, &mut |_| {}).is_err());
     }
@@ -244,6 +255,17 @@ mod tests {
         assert_eq!(end, FlatEnd::Done);
         assert!(all.contains(&("a".to_string(), "loop".to_string())));
         assert_eq!(all.len(), 4);
+    }
+
+    // APFS rejects invalid UTF-8 at file creation.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn counts_unrepresentable_names_but_not_hidden_folders() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = tree();
+        fs::write(dir.path().join(std::ffi::OsStr::from_bytes(&[0xff])), b"x").unwrap();
+        let result = walk(dir.path(), &FlatOptions::default(), &AtomicBool::new(false), &mut |_| {}).unwrap();
+        assert_eq!(result, (FlatEnd::Done, 1));
     }
 
     #[test]

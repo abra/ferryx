@@ -1,8 +1,13 @@
+import 'dart:async';
+
 import 'package:component_library/component_library.dart';
 import 'package:domain_models/domain_models.dart';
 import 'package:ferryx_localizations/ferryx_localizations.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shortcuts/shortcuts.dart';
+
+import '../dialogs/go_to_menus.dart';
+import 'panel_row.dart';
 
 /// A panel's top bar: the path as crumbs, the sort indicator, the view
 /// mode and the panel's menu. It shares the window's top row, so where the
@@ -11,6 +16,7 @@ import 'package:shortcuts/shortcuts.dart';
 class PanelHeader extends StatelessWidget {
   const PanelHeader({
     required this.location,
+    this.otherLocation,
     required this.sort,
     required this.layout,
     required this.active,
@@ -28,6 +34,7 @@ class PanelHeader extends StatelessWidget {
   });
 
   final Location location;
+  final Location? otherLocation;
   final SortOptions sort;
   final PanelLayout layout;
   final bool active;
@@ -63,7 +70,13 @@ class PanelHeader extends StatelessWidget {
       child: AppTopBarRow(
         leftInset: leftInset,
         rightInset: rightInset,
-        title: Breadcrumbs(location: location, onOpen: onOpen, active: active),
+        title: Breadcrumbs(
+          location: location,
+          otherLocation: otherLocation,
+          onOpen: onOpen,
+          active: active,
+        ),
+        titleMinWidth: ColumnWidths.nameMin + AppSpacing.lg,
         measureKey: sort.field,
         forms: [
           [
@@ -221,50 +234,165 @@ class _PaletteButton extends StatelessWidget {
   }
 }
 
-/// The path as crumbs; a crumb opens its folder. Long paths scroll so the
-/// end, the folder shown, stays in view.
-class Breadcrumbs extends StatelessWidget {
+/// Long paths collapse into a menu of parents beside the current folder.
+class Breadcrumbs extends StatefulWidget {
   const Breadcrumbs({
     required this.location,
+    this.otherLocation,
     required this.onOpen,
     required this.active,
     super.key,
   });
 
   final Location location;
+  final Location? otherLocation;
   final ValueChanged<Location> onOpen;
   final bool active;
 
   @override
+  State<Breadcrumbs> createState() => _BreadcrumbsState();
+}
+
+class _BreadcrumbsState extends State<Breadcrumbs> {
+  late List<Location> chain;
+  late double _fullWidth;
+  Location? _distinct;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    chain = widget.location.ancestry;
+    _fullWidth = _measure();
+    _distinct = _distinctParent();
+  }
+
+  @override
+  void didUpdateWidget(Breadcrumbs oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.location != oldWidget.location) {
+      chain = widget.location.ancestry;
+      _fullWidth = _measure();
+    }
+    if (widget.location != oldWidget.location ||
+        widget.otherLocation != oldWidget.otherLocation) {
+      _distinct = _distinctParent();
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final colors = context.appColors;
-    final chain = location.ancestry;
-    return ClipRect(
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        reverse: true,
-        physics: const ClampingScrollPhysics(),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (var i = 0; i < chain.length; i++) ...[
-              if (i > 0)
-                Icon(
-                  AppIcons.chevronRight,
-                  size: AppIconSize.xs,
-                  color: colors.textFaint,
+    final location = widget.location;
+    final active = widget.active;
+    final onOpen = widget.onOpen;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final colors = context.appColors;
+        final width = constraints.maxWidth;
+        final compact = chain.length > 1 && width < _fullWidth;
+        final distinct = compact ? _distinct : null;
+        return ClipRect(
+          child: Row(
+            children: [
+              if (distinct != null && width >= AppSizes.topBarTitleMinWidth * 2)
+                Flexible(
+                  child: AppTooltip(
+                    message: distinct.display,
+                    child: _Crumb(
+                      location: distinct,
+                      last: false,
+                      active: active,
+                      onOpen: onOpen,
+                    ),
+                  ),
                 ),
-              _Crumb(
-                location: chain[i],
-                last: i == chain.length - 1,
-                active: active,
-                onOpen: onOpen,
+              if (compact && width >= AppSizes.topBarTitleMinWidth)
+                _BarButton(
+                  icon: AppIcons.more,
+                  tooltip: context.l10n.sectionParents,
+                  onPressed: (anchor) => unawaited(_parents(context, anchor)),
+                ),
+              if (!compact)
+                for (final folder in chain.take(chain.length - 1)) ...[
+                  _Crumb(
+                    location: folder,
+                    last: false,
+                    active: active,
+                    onOpen: onOpen,
+                  ),
+                  Icon(
+                    AppIcons.chevronRight,
+                    size: AppIconSize.xs,
+                    color: colors.textFaint,
+                  ),
+                ],
+              Flexible(
+                child: AppTooltip(
+                  message: location.display,
+                  child: _Crumb(
+                    location: location,
+                    last: true,
+                    active: active,
+                    onOpen: onOpen,
+                  ),
+                ),
               ),
             ],
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
+  }
+
+  // Two panels can share the entire tail of a path, including the folder name.
+  Location? _distinctParent() {
+    final location = widget.location;
+    var other = widget.otherLocation;
+    if (other == null || location == other || location.name != other.name) {
+      return null;
+    }
+    for (var folder = location.parent; folder != null; folder = folder.parent) {
+      other = other?.parent;
+      if (folder.name != other?.name) return folder;
+    }
+    return null;
+  }
+
+  double _measure() {
+    final gaps =
+        (chain.length - 1) * AppIconSize.xs + chain.length * AppSpacing.xs * 2;
+    final painter = TextPainter(
+      text: TextSpan(
+        children: [
+          for (final folder in chain)
+            TextSpan(
+              text: folder.isRemoteRoot ? _serverLabel(folder) : folder.name,
+              style: folder == widget.location
+                  ? context.text.titleSmall
+                  : context.text.bodyMedium,
+            ),
+        ],
+      ),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout();
+    final icons = chain.where((l) => l.isRemoteRoot || l.isArchiveRoot).length;
+    final measured =
+        painter.width +
+        gaps +
+        icons * (AppIconSize.sm + AppSpacing.xs) +
+        chain.length;
+    painter.dispose();
+    return measured;
+  }
+
+  Future<void> _parents(BuildContext context, Rect anchor) async {
+    final pick = await showParentsList(
+      context,
+      anchor: anchor,
+      current: widget.location,
+    );
+    if (context.mounted && pick is GoToLocation) widget.onOpen(pick.location);
   }
 }
 
@@ -334,7 +462,18 @@ class _CrumbState extends State<_Crumb> {
                   ),
                   const SizedBox(width: AppSpacing.xs),
                 ],
-                Text(label, style: style, maxLines: 1, softWrap: false),
+                if (widget.last)
+                  Flexible(child: AppMiddleEllipsis(label, style: style!))
+                else
+                  Flexible(
+                    child: Text(
+                      label,
+                      style: style,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      softWrap: false,
+                    ),
+                  ),
               ],
             ),
           ),

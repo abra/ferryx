@@ -95,6 +95,24 @@ fn tree() -> tempfile::TempDir {
 }
 
 #[test]
+fn a_root_lost_after_open_is_reported_to_the_panel() {
+    let _guard = serial();
+    reset_for_tests();
+    let dir = tree();
+    let start = flat::open_flat_listing(
+        "gone".into(),
+        LocationView::native(dir.path()),
+        options(SortFieldView::Name, false),
+    )
+    .unwrap();
+    dir.close().unwrap();
+    let batches = walk("gone", start.generation);
+    let last = batches.last().unwrap();
+    assert!(last.done && last.error.is_some());
+    assert_eq!(last.skipped, 0);
+}
+
+#[test]
 fn rows_stream_then_sort_by_index() {
     let _guard = serial();
     reset_for_tests();

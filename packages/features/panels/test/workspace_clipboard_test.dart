@@ -17,6 +17,7 @@ void main() {
   late WorkspaceHarness h;
   late List<String> writes;
   var failWrite = false;
+  String? clipboardText;
   const folder = '/home/clipboard';
   const names = ['notes', 'zeta.txt', 'данные.csv'];
   const paths = [
@@ -26,11 +27,13 @@ void main() {
   ];
 
   setUp(() async {
+    clipboardText = null;
     writes = [];
     failWrite = false;
     binding.defaultBinaryMessenger.setMockMethodCallHandler(
       SystemChannels.platform,
       (call) async {
+        if (call.method == 'Clipboard.getData') return {'text': clipboardText};
         if (call.method == 'Clipboard.setData') {
           if (failWrite) {
             throw PlatformException(
@@ -103,10 +106,15 @@ void main() {
         alt: command == AppCommand.copyItemPath,
       );
 
-      expect(
-        writes,
-        [(command == AppCommand.copyItemName ? names : paths).join('\n')],
-      );
+      if (command == AppCommand.copyPaths) {
+        expect(h.desktop.clipboardFiles, paths);
+        expect(writes, isEmpty);
+      } else {
+        expect(
+          writes,
+          [(command == AppCommand.copyItemName ? names : paths).join('\n')],
+        );
+      }
       expect(panel.state.active!.selected, selected);
       expect(panel.state.active!.cursor, cursor);
       final l10n = lookupFerryxLocalizations(const Locale('en'));
@@ -114,6 +122,8 @@ void main() {
         find.text(
           command == AppCommand.copyItemName
               ? l10n.noticeNamesCopied(names.length)
+              : command == AppCommand.copyPaths
+              ? l10n.noticeFilesCopied(paths.length)
               : l10n.noticePathsCopied(paths.length),
         ),
         findsOneWidget,
@@ -136,11 +146,16 @@ void main() {
 
       await dispatch(tester, command);
 
-      expect(writes, [
-        command == AppCommand.copyItemName
-            ? 'report draft.md'
-            : '$folder/report draft.md',
-      ]);
+      if (command == AppCommand.copyPaths) {
+        expect(h.desktop.clipboardFiles, ['$folder/report draft.md']);
+        expect(writes, isEmpty);
+      } else {
+        expect(writes, [
+          command == AppCommand.copyItemName
+              ? 'report draft.md'
+              : '$folder/report draft.md',
+        ]);
+      }
       expect(panel.state.active!.selected, isEmpty);
       expect(h.started, isEmpty);
       expect(tester.takeException(), isNull);
@@ -251,6 +266,68 @@ void main() {
     expect(writes, isEmpty);
     expect(h.started, isEmpty);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'moving a file preserves its trailing space in file and text formats',
+    (tester) async {
+      h.addFolder('/home/space', ['draft', 'draft ']);
+      await h.pump(tester, left: '/home/space');
+      final panel = left(tester);
+      panel.moveCursorTo(
+        panel.state.active!.rows.indexWhere((row) => row.name == 'draft '),
+      );
+      await tester.pumpAndSettle();
+      await dispatch(tester, AppCommand.copyPaths);
+      expect(h.desktop.clipboardFiles, ['/home/space/draft ']);
+      clipboardText = '/home/space/draft';
+      await h.press(tester, LogicalKeyboardKey.tab);
+      await dispatch(tester, AppCommand.moveItemsHere);
+      expect(h.started.single.sources, ['/home/space/draft ']);
+      expect(h.started.single.destination, '/tmp');
+      h.desktop.clipboardFiles = null;
+      clipboardText = '/home/space/draft ';
+      await dispatch(tester, AppCommand.moveItemsHere);
+      expect(h.started.last.sources, ['/home/space/draft ']);
+      expect(h.started, hasLength(2));
+    },
+  );
+
+  testWidgets('invalid or unreadable entries reject the entire paste', (
+    tester,
+  ) async {
+    await h.pump(tester);
+    for (final text in [
+      '$folder/zeta.txt\nrelative',
+      '$folder/zeta.txt\r\n/missing',
+    ]) {
+      clipboardText = text;
+      await dispatch(tester, AppCommand.pasteItems);
+      expect(h.started, isEmpty);
+    }
+    h.desktop.clipboardFiles = [];
+    clipboardText = '$folder/zeta.txt';
+    await dispatch(tester, AppCommand.pasteItems);
+    expect(h.started, isEmpty);
+  });
+
+  testWidgets('Windows paste accepts a drive and a UNC share together', (
+    tester,
+  ) async {
+    const paths = [r'C:\work\one.txt', r'\\server\share\two.txt'];
+    h.folders['win'] = [
+      for (final path in paths)
+        FileEntry(
+          name: localPaths(path).basename(path),
+          path: path,
+          kind: EntryKind.file,
+          isDir: false,
+        ),
+    ];
+    await h.pump(tester, style: AppPlatformStyle.windows);
+    clipboardText = paths.join('\r\n');
+    await dispatch(tester, AppCommand.pasteItems);
+    expect(h.started.single.sources, paths);
   });
 
   testWidgets('clipboard failure reports an error without a success notice', (

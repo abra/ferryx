@@ -25,7 +25,7 @@ impl FileIdentity {
     }
 
     #[cfg(unix)]
-    fn from_metadata(meta: &std::fs::Metadata) -> Self {
+    pub(crate) fn from_metadata(meta: &std::fs::Metadata) -> Self {
         use std::os::unix::fs::MetadataExt;
 
         Self { volume: meta.dev(), file: u128::from(meta.ino()).to_le_bytes(), created: meta.created().ok() }
@@ -85,6 +85,22 @@ impl FileIdentity {
     /// The opaque value carried through the UI back to a delayed operation.
     pub fn token(self) -> String {
         format!("{:x}:{:x}:{:?}", self.volume, u128::from_le_bytes(self.file), self.created)
+    }
+
+    pub(crate) fn version(self, size: u64, modified: SystemTime) -> String {
+        format!("v:{}:{size}:{modified:?}", self.token())
+    }
+
+    pub fn file_version(path: &Path) -> io::Result<String> {
+        let meta = path.symlink_metadata()?;
+        if !meta.is_file() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        #[cfg(unix)]
+        let id = Self::from_metadata(&meta);
+        #[cfg(not(unix))]
+        let id = Self::of(path)?;
+        Ok(id.version(meta.len(), meta.modified()?))
     }
 
     pub(crate) fn same_entry(self, other: Self) -> bool {

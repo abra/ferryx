@@ -1,3 +1,4 @@
+import 'package:domain_models/domain_models.dart';
 import 'package:flutter/widgets.dart' show StringCharacters;
 
 /// Reading paths as text, with either separator: what the dialogs show
@@ -6,11 +7,13 @@ abstract final class PathText {
   static final _separator = RegExp(r'[/\\]');
 
   /// The index of the last separator, or -1.
-  static int lastSeparator(String path) => path.lastIndexOf(_separator);
+  static int lastSeparator(String path) =>
+      path.lastIndexOf(path.startsWith('/') ? '/' : _separator);
 
   /// The last component: the file's or folder's name, the path itself
   /// without a separator, the root for `/`.
   static String baseName(String path) {
+    if (isLocalAbsolute(path)) return localPaths(path).basename(path);
     var end = path.length;
     while (end > 1 && _separator.hasMatch(path[end - 1])) {
       end--;
@@ -24,6 +27,7 @@ abstract final class PathText {
   /// The folder of [path]: everything before its last separator, the root
   /// itself for a component at the root, `null` without a separator.
   static String? parentOf(String path) {
+    if (isLocalAbsolute(path)) return localPaths(path).dirname(path);
     final at = lastSeparator(path);
     if (at < 0) return null;
     return at == 0 ? path.substring(0, 1) : path.substring(0, at);
@@ -32,15 +36,16 @@ abstract final class PathText {
   /// Whether [path] names a folder from the root: `/a`, `~`, `C:\a`,
   /// `\\server\share`, a server's address (`sftp://me@host/srv`).
   static bool isAbsolute(String path) =>
-      path.startsWith('/') ||
-      path.startsWith('~') ||
-      path.startsWith(r'\\') ||
-      path.contains('://') ||
-      RegExp(r'^[A-Za-z]:[/\\]').hasMatch(path);
+      isLocalAbsolute(path) || path.startsWith('~') || path.contains('://');
+
+  static bool isLocalAbsolute(String path) => localPaths(path).isAbsolute(path);
 
   /// [name] under [folder], with the folder's own separator.
   static String join(String folder, String name) {
     if (folder.isEmpty) return name;
+    if (folder.startsWith('/')) {
+      return folder.endsWith('/') ? '$folder$name' : '$folder/$name';
+    }
     final separator = folder.contains(r'\') && !folder.contains('/')
         ? r'\'
         : '/';

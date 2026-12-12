@@ -69,6 +69,8 @@ class FlatBatchView {
 
   /// The walk stopped at [`flat::CAP`] rows.
   final bool capped;
+  final PlatformInt64 skipped;
+  final FerryxError? error;
 
   const FlatBatchView({
     required this.generation,
@@ -77,6 +79,8 @@ class FlatBatchView {
     required this.done,
     required this.count,
     required this.capped,
+    required this.skipped,
+    this.error,
   });
 
   @override
@@ -86,7 +90,9 @@ class FlatBatchView {
       folders.hashCode ^
       done.hashCode ^
       count.hashCode ^
-      capped.hashCode;
+      capped.hashCode ^
+      skipped.hashCode ^
+      error.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -98,7 +104,9 @@ class FlatBatchView {
           folders == other.folders &&
           done == other.done &&
           count == other.count &&
-          capped == other.capped;
+          capped == other.capped &&
+          skipped == other.skipped &&
+          error == other.error;
 }
 
 /// What a flat listing starts with: the folder's header (free space, the

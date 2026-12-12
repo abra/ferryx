@@ -50,6 +50,8 @@ pub struct FlatBatchView {
     pub count: i64,
     /// The walk stopped at [`flat::CAP`] rows.
     pub capped: bool,
+    pub skipped: i64,
+    pub error: Option<FerryxError>,
 }
 
 /// Opens the folder `location` as a flat list for `listing_id`, replacing
@@ -158,12 +160,14 @@ pub fn stream_flat_listing_with(
                     done: false,
                     count: count as i64,
                     capped: false,
+                    skipped: 0,
+                    error: None,
                 });
             }
         };
         let walk_options = FlatOptions { show_hidden: options.show_hidden, cap: flat::CAP };
         let parent = options.show_parent.then(|| location.parent()).flatten();
-        let end = match &location {
+        let result = match &location {
             Location::Native(root) => {
                 let mut batcher = Batcher::new(&mut deliver);
                 if let Some(Location::Native(parent)) = parent {
@@ -171,7 +175,7 @@ pub fn stream_flat_listing_with(
                 }
                 batcher.flush();
                 drop(batcher);
-                flat::walk(root, &walk_options, &cancel, &mut deliver).unwrap_or(FlatEnd::Done)
+                flat::walk(root, &walk_options, &cancel, &mut deliver)
             }
             Location::Archive { archive, inner } => {
                 let mut batcher = Batcher::new(&mut deliver);
@@ -183,7 +187,7 @@ pub fn stream_flat_listing_with(
                     batcher.push((Entry::parent(up.into()), String::new()));
                 }
                 let mut end = FlatEnd::Done;
-                if let Ok(index) = app::archive_index(archive) {
+                app::archive_index(archive).map(|index| {
                     let stopped = || cancel.load(std::sync::atomic::Ordering::SeqCst);
                     for (i, row) in
                         index.files_in_subtree_until(inner, options.show_hidden, &stopped).enumerate()
@@ -197,13 +201,17 @@ pub fn stream_flat_listing_with(
                     if stopped() {
                         end = FlatEnd::Cancelled;
                     }
-                }
-                batcher.flush();
-                end
+                    batcher.flush();
+                    (end, 0)
+                })
             }
             // ─── Network ───
             // Never opened (see `open_flat_listing`).
-            Location::Remote { .. } => FlatEnd::Done,
+            Location::Remote { .. } => Ok((FlatEnd::Done, 0)),
+        };
+        let (end, skipped, error) = match result {
+            Ok((end, skipped)) => (end, skipped, None),
+            Err(error) => (FlatEnd::Done, 0, Some(error.into())),
         };
         let (count, capped) = {
             let mut rows = rows.lock();
@@ -212,7 +220,11 @@ pub fn stream_flat_listing_with(
             (rows.entries.len(), rows.capped)
         };
         if end != FlatEnd::Cancelled && !cancel.load(std::sync::atomic::Ordering::SeqCst) {
-            send(FlatBatchView::end(generation, count, capped));
+            send(FlatBatchView {
+                skipped: skipped as i64,
+                error,
+                ..FlatBatchView::end(generation, count, capped)
+            });
         }
     });
     if spawned.is_err() {
@@ -230,6 +242,8 @@ impl FlatBatchView {
             done: true,
             count: count as i64,
             capped,
+            skipped: 0,
+            error: None,
         }
     }
 }
