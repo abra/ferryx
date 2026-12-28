@@ -78,9 +78,23 @@ class _SyncDialogState extends State<SyncDialog> {
   void initState() {
     super.initState();
     _tableFocus.addListener(_focusChanged);
+    _left.addListener(_inputsChanged);
+    _right.addListener(_inputsChanged);
+    _mask.addListener(_inputsChanged);
   }
 
   void _focusChanged() => setState(() {});
+
+  bool _matchesInputs(FolderCompareRequest? request) =>
+      request != null &&
+      request.left == _left.text &&
+      request.right == _right.text &&
+      request.nameMask == _mask.text.trim();
+
+  void _inputsChanged() {
+    final request = _cubit.state.request;
+    if (request != null && !_matchesInputs(request)) _cubit.invalidate();
+  }
 
   @override
   void dispose() {
@@ -96,8 +110,8 @@ class _SyncDialogState extends State<SyncDialog> {
     _rows.reset(0);
     _tableFocus.requestFocus();
     await _cubit.compare(
-      left: _left.text.trim(),
-      right: _right.text.trim(),
+      left: _left.text,
+      right: _right.text,
       mask: _mask.text,
     );
   }
@@ -132,15 +146,15 @@ class _SyncDialogState extends State<SyncDialog> {
 
   Future<void> _synchronize() async {
     final l10n = context.l10n;
-    final summary = _cubit.state.summary;
-    if (summary.isEmpty) return;
+    final state = _cubit.state;
+    if (!state.canSynchronize || !_matchesInputs(state.request)) return;
+    final summary = state.summary;
     final platform = Theme.of(context).platform;
     final undo = widget.shortcutMap.labelOf(AppCommand.undo, platform) ?? '';
     // A line each, as an alert is narrow: a line of figures joined by dots
     // would break inside a figure.
     final message = [
-      if (_cubit.state.visibleCount < _cubit.state.rowCount)
-        l10n.syncVisibleOnly,
+      if (state.visibleCount < state.rowCount) l10n.syncVisibleOnly,
       if (summary.toRight > 0) l10n.syncToRight(l10n.count(summary.toRight)),
       if (summary.toLeft > 0) l10n.syncToLeft(l10n.count(summary.toLeft)),
       if (summary.bytes > 0) l10n.syncBytes(l10n.fileSize(summary.bytes)),
@@ -160,12 +174,15 @@ class _SyncDialogState extends State<SyncDialog> {
       destructive: summary.toDelete > 0,
     );
     if (!confirmed || !mounted) return;
+    if (!identical(_cubit.state, state) || !_matchesInputs(state.request)) {
+      return;
+    }
     try {
-      await _cubit.synchronize(
+      final operation = await _cubit.synchronize(
         preserveAttributes: widget.preserveAttributes,
         verify: widget.verify,
       );
-      if (mounted) Navigator.of(context).pop();
+      if (mounted && operation != null) Navigator.of(context).pop();
     } on FerryxException catch (error) {
       if (mounted) showAppNotice(context, l10n.errorMessage(error));
     }
@@ -274,9 +291,9 @@ class _SyncDialogState extends State<SyncDialog> {
             child: Text(l10n.actionClose),
           ),
           OutlinedButton(
-            onPressed: state.running || state.summary.isEmpty
-                ? null
-                : () => unawaited(_synchronize()),
+            onPressed: state.canSynchronize
+                ? () => unawaited(_synchronize())
+                : null,
             child: Text(l10n.syncSynchronize),
           ),
           FilledButton.icon(
@@ -569,7 +586,10 @@ class _Status extends StatelessWidget {
       null => null,
     };
     final error = state.error;
-    final failed = error != null || state.problem == SyncProblem.sameFolder;
+    final failed =
+        error != null ||
+        state.problem == SyncProblem.sameFolder ||
+        state.unreadable > 0;
     final style = context.text.bodySmall?.copyWith(
       color: failed ? colors.danger : colors.textMuted,
       fontFeatures: const [FontFeature.tabularFigures()],
@@ -595,6 +615,10 @@ class _Status extends StatelessWidget {
               state.current!.isEmpty ? state.left : state.current!,
             )
           : null;
+    } else if (!state.complete) {
+      right = l10n.errorCancelled;
+    } else if (state.unreadable > 0 && !state.canSynchronize) {
+      right = null;
     } else if (state.visibleCount < state.rowCount && summary.isEmpty) {
       right = l10n.syncVisibleOnly;
     } else if (summary.isEmpty) {

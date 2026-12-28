@@ -60,7 +60,10 @@ class PanelCubit extends Cubit<PanelState> {
   final FindService? _find;
   final _searchTasks = <String, TaskSession<FindUpdate>>{};
   final _searchHits =
-      <String, ({List<FindHit> hits, List<FileEntry> entries})>{};
+      <
+        String,
+        ({List<FindHit> hits, List<FileEntry> entries, bool refreshing})
+      >{};
   final _searchSorts = <String, int>{};
   int _searchGeneration = 0;
   void _emitSearchState(PanelState next) {
@@ -193,14 +196,22 @@ class PanelCubit extends Cubit<PanelState> {
         closedTabs: saved?.closedTabs ?? const [],
       ),
     );
-    for (var i = 0; i < states.length; i++) {
-      if (tabs[i].search case final query? when _find != null) {
-        await _openSearch(i, query, label: tabs[i].searchLabel);
+    for (final initial in states) {
+      if (isClosed) return;
+      // A preceding load may have left time to close, move or navigate a tab.
+      final index = state.tabs.indexWhere((tab) => tab.id == initial.id);
+      if (index < 0 ||
+          _loads.containsKey(initial.id) ||
+          !state.tabs[index].loading) {
+        continue;
+      }
+      if (initial.search case final search?) {
+        await _openSearch(index, search.request, label: search.label);
         continue;
       }
       await _load(
-        i,
-        states[i].location,
+        index,
+        initial.location,
         pushHistory: true,
         fallback: fallback,
         visit: false,
@@ -596,10 +607,19 @@ class PanelCubit extends Cubit<PanelState> {
             final names = {for (final r in rows) r.key};
             return tab.selected.where(names.contains).toSet();
           }();
+    // A refresh may move the editor's row or put a neighbour in its place.
+    final target = tab.renameTarget;
+    final keepEditor =
+        target != null &&
+        cursor >= 0 &&
+        rows[cursor].key == target.key &&
+        rows[cursor].path == target.path;
     return tab.copyWith(
       rows: rows,
       matches: matches,
       cursor: cursor,
+      renaming: keepEditor ? cursor : null,
+      clearRenaming: !keepEditor,
       selected: selected,
       scrollRequest: reveal ? tab.scrollRequest + 1 : null,
     );
@@ -1423,25 +1443,34 @@ class PanelCubit extends Cubit<PanelState> {
   /// Renames the row being renamed; answers the error to show, if any.
   Future<FerryxException?> commitRename(String newName) async {
     final tab = state.active;
-    final index = tab?.renaming;
-    if (tab == null || index == null || index >= tab.rows.length) return null;
-    final row = tab.rows[index];
+    if (tab == null || tab.renaming == null) return null;
     _emitActive(tab.copyWith(clearRenaming: true));
-    final trimmed = newName.trim();
-    if (trimmed.isEmpty || trimmed == row.name) return null;
+    final row = tab.focused;
+    if (row == null ||
+        tab.renaming != tab.cursor ||
+        row.isParent ||
+        newName.isEmpty ||
+        newName == row.name) {
+      return null;
+    }
     try {
       if (tab.location.isRemote) {
-        await _files.renameAt(tab.locationOf(row), trimmed);
+        await _files.renameAt(tab.locationOf(row), newName);
       } else {
-        await _files.rename(row.path, trimmed);
+        await _files.rename(row.path, newName);
       }
       final current = state.active;
-      if (current != null && current.id == tab.id) {
-        final key = row.folder.isEmpty ? trimmed : '${row.folder}/$trimmed';
+      if (current != null &&
+          current.id == tab.id &&
+          current.location == tab.location) {
+        final key = row.folder.isEmpty ? newName : '${row.folder}/$newName';
         _emitActive(current.copyWith(pendingFocusName: key));
         await _refreshTab(state.activeIndex);
         final after = state.active;
-        if (after != null && !after.isFlat) {
+        if (after != null &&
+            after.id == tab.id &&
+            after.location == tab.location &&
+            !after.isFlat) {
           final at = after.indexOfName(key);
           if (at >= 0) moveCursorTo(at);
         }
@@ -1503,23 +1532,28 @@ class PanelCubit extends Cubit<PanelState> {
     if (progress.sizes.isEmpty) return;
     for (var i = 0; i < state.tabs.length; i++) {
       final tab = state.tabs[i];
-      if (!tab.location.isNative && !tab.location.isRemote) continue;
-      // A server's folders are named with its key, as the progress names
-      // them.
-      final shown = '${tab.location.server ?? ''}${tab.location.path}';
-      final prefix = shown.endsWith('/') ? shown : '$shown/';
-      final sizes = {...tab.folderSizes};
-      var changed = false;
+      final location = tab.location;
+      if (!location.isNative && !location.isRemote) continue;
+      final paths = localPaths(location.path);
+      // Server progress prefixes the POSIX path with its connection key.
+      final remote = '${location.server ?? ''}${location.path}';
+      final prefix = remote.endsWith('/') ? remote : '$remote/';
+      Map<String, int>? sizes;
       for (final size in progress.sizes) {
-        if (!size.path.startsWith(prefix)) continue;
-        final name = size.path.substring(prefix.length);
-        if (name.contains('/')) continue;
-        if (sizes[name] != size.bytes) {
-          sizes[name] = size.bytes;
-          changed = true;
+        final String name;
+        if (location.isRemote) {
+          if (!size.path.startsWith(prefix)) continue;
+          name = size.path.substring(prefix.length);
+          if (name.contains('/')) continue;
+        } else {
+          if (!paths.equals(paths.dirname(size.path), location.path)) continue;
+          name = paths.basename(size.path);
+        }
+        if ((sizes ?? tab.folderSizes)[name] != size.bytes) {
+          (sizes ??= {...tab.folderSizes})[name] = size.bytes;
         }
       }
-      if (changed) {
+      if (sizes != null) {
         emit(state.withTab(i, _withListing(tab.copyWith(folderSizes: sizes))));
       }
     }
@@ -1653,7 +1687,7 @@ class PanelCubit extends Cubit<PanelState> {
   /// to the folder.
   Future<void> toggleFlatView() async {
     final tab = state.active;
-    if (tab == null) return;
+    if (tab == null || tab.search != null) return;
     if (tab.isFlat) {
       await leaveFlatView();
     } else {
@@ -1686,8 +1720,14 @@ class PanelCubit extends Cubit<PanelState> {
     final tab = state.tabs.elementAtOrNull(index);
     if (tab == null) return;
     await _stopFlat(tab.id);
+    index = state.tabs.indexWhere((item) => item.id == tab.id);
+    if (isClosed || index < 0) return;
+    final ready = state.tabs[index];
+    if (ready.search != null || ready.location != tab.location) return;
     if (!again) {
-      emit(state.withTab(index, tab.copyWith(loading: true, clearError: true)));
+      emit(
+        state.withTab(index, ready.copyWith(loading: true, clearError: true)),
+      );
     }
     try {
       final start = await _files.openFlatListing(
@@ -2007,24 +2047,20 @@ class PanelCubit extends Cubit<PanelState> {
   /// An operation ended: the flat views whose trees it wrote into or took
   /// from are walked again (their folder alone is watched).
   void _walkFlatViewsUnder(OperationProgress progress) {
-    final touched = [
-      for (final source in progress.sources) _parentOf(source),
-      ?progress.destination,
-    ];
+    final destination = progress.destination;
     for (var i = 0; i < state.tabs.length; i++) {
       final tab = state.tabs[i];
       if (!tab.isFlat || !tab.location.isNative) continue;
       final root = tab.location.path;
-      final prefix = root.endsWith('/') ? root : '$root/';
-      if (touched.any((p) => p == root || p.startsWith(prefix))) {
+      final paths = localPaths(root);
+      bool inTree(String source) =>
+          paths.isAbsolute(source) && paths.isWithin(root, source);
+      if (progress.sources.any(inTree) ||
+          (destination != null &&
+              (paths.equals(root, destination) || inTree(destination)))) {
         unawaited(_walkFlatAgain(i));
       }
     }
-  }
-
-  static String _parentOf(String path) {
-    final slash = path.lastIndexOf('/');
-    return slash <= 0 ? '/' : path.substring(0, slash);
   }
 
   // ─── Finder tags ───

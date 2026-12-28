@@ -766,7 +766,10 @@ stable across unrelated updates. Monospace Text mode uses
 `AppTypography.viewerLineHeightFactor` (1.35); formatted previews retain the
 editor type scale's leading. All rendered previews keep their own scroll
 state across placement changes; Find and Go to Offset apply to source in
-Text/Hex. Generation checks discard obsolete reads, native conversion and
+Text/Hex. Text and Hex share a completed window. Returning from Preview
+reads the window again at the saved offset. Scrolling updates the line
+indicator through a listenable local to the status bar.
+Generation checks discard obsolete reads, native conversion and
 syntax results after mode changes or disposal; a stale conversion does not
 start a sanitizer worker. Parse/limit failures are typed and localized.
 
@@ -945,6 +948,10 @@ match ranges, the sort options and the layout index. Rules:
   focused item as an archive whatever its extension.
 - Going up puts the cursor on the folder left; reading again after a
   change keeps the cursor on its name and the selection by names.
+- Inline rename follows the tab, entry key and path through row changes.
+  An old editor cannot submit a rename for the row that took its place.
+  Local inline and batch renames ask the desktop filesystem to reject an
+  occupied destination, including during staging and rollback.
 - Shift with a movement selects or deselects the rows from the cursor up
   to the target, as the first row of the run decided (`rangeSelecting`); a
   plain movement ends the run. A click moves the cursor only; with the
@@ -1629,10 +1636,11 @@ a new step empties redo. Permanent deletion and server operations are
 never recorded.
 
 Before a walk, `undo::check` compares every change with the disk. It
-blocks a missing item, occupied destination, unverified move source, or
-unavailable Trash restore. Size/time changes and overwrites are warnings.
-Move records carry the destination's local identity. The walk rechecks it
-before mutation, carries it through same-volume moves and staging, and
+blocks missing items, occupied destinations and unavailable Trash restores.
+It also blocks an item whose identity no longer matches its creation or
+move record. Size/time changes and overwrites are warnings.
+The walk rechecks identity before mutation, carries it through
+same-volume moves and staging, and
 records new identities when a cross-volume move copies entries. Identity
 checks concern each recorded entry (the root of a recorded directory),
 with a narrow race between a native check and a path-based filesystem
@@ -1650,7 +1658,8 @@ the Trash and putting back is a rename (Finder's own Put Back does not know
 such items); on Linux (the freedesktop trash) and Windows the `trash`
 crate's listing finds the item by its original path and deletion time and
 `restore_all` puts it back. Elsewhere `put_back_supported` is false and the
-check says so.
+check says so. A completed batch records all successful moves or restores
+before asking about individual failures, so stopping keeps their inverses.
 
 ### Compare Folders (⇧F2, `:compare`, `:compare!`)
 
@@ -1689,7 +1698,12 @@ bytes, files replaced, items to the trash; destructive when deleting) and
 runs `run_sync` as an operation: copies both ways through the copy runner
 (attributes and verification as the preferences say), then deletions to
 the trash; an item changed since the comparison is asked about, never
-overwritten blindly. The step is undoable. The options are kept in
+overwritten blindly. Changing the roots or comparison settings invalidates
+the scan and any pending confirmation. Unreadable branches are excluded,
+and a scan with read errors cannot submit deletions. At deletion the core
+rechecks the opposite root and the missing entry. A recursive folder row
+can only remove the same, still-empty directory. A changed source requires
+a new comparison. The step is undoable. The options are kept in
 `Preferences.compareOptions`.
 
 ### Checksums (⌃⌘H, `:checksum [sha256|sha1|md5|blake3]`)
@@ -2050,6 +2064,8 @@ applies the cutoff both to traversal and Spotlight candidates. Search result
 tabs own TaskSessions and generation/revision guards; FileEntry.folder carries
 the relative folder and locationOf resolves the actual path. Sorting reuses
 Rust's core comparator over supplied metadata, without filesystem restats.
+While a query restarts, sorting keeps the displayed results until the
+replacement is ready. Search tabs cannot also enter Flat view.
 Queries are saved instead of stale result lists; reopening reruns them. The
 10,000-hit cap cancels native work and is visible in the toolbar. Explicit
 refresh and application file-operation completion rerun queries; no recursive

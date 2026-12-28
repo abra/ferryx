@@ -367,10 +367,10 @@ fn compares_and_synchronizes_folders() {
         preserve_attributes: true,
         verify: true,
         items: rows
-            .iter()
+            .into_iter()
             .map(|r| SyncItemView {
-                left_rel: r.left_rel.clone(),
-                right_rel: r.right_rel.clone(),
+                left_rel: r.left_rel,
+                right_rel: r.right_rel,
                 is_dir: r.is_dir,
                 action: if r.left.is_some() {
                     SyncActionView::CopyToRight

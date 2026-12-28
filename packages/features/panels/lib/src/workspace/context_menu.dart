@@ -203,6 +203,7 @@ List<AppMenuEntry<AppCommand>> panelMenuEntries(
   required ShortcutMap map,
   JournalSummary journal = JournalSummary.empty,
   bool flat = false,
+  bool search = false,
   bool remote = false,
   bool isFavorite = false,
   bool canGoBack = false,
@@ -341,7 +342,7 @@ List<AppMenuEntry<AppCommand>> panelMenuEntries(
       icon: AppIcons.layoutList,
       shortcut: chord(AppCommand.toggleFlatView),
       checked: flat,
-      enabled: !remote,
+      enabled: !remote && !search,
     ),
     AppMenuAction(
       value: AppCommand.toggleSinglePane,

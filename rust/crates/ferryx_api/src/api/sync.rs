@@ -37,12 +37,13 @@ pub struct FolderCompareRequestView {
 }
 
 /// One side of a compared item.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SideInfoView {
     pub size: i64,
     pub modified_ms: Option<i64>,
     pub is_dir: bool,
     pub is_symlink: bool,
+    pub directory_identity: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,15 +135,17 @@ impl SideInfoView {
             modified_ms: side.modified_ms,
             is_dir: side.is_dir,
             is_symlink: side.is_symlink,
+            directory_identity: side.directory_identity,
         }
     }
 
-    fn to_ops(self) -> SideInfo {
+    fn into_ops(self) -> SideInfo {
         SideInfo {
             size: self.size.max(0) as u64,
             modified_ms: self.modified_ms,
             is_dir: self.is_dir,
             is_symlink: self.is_symlink,
+            directory_identity: self.directory_identity,
         }
     }
 }
@@ -281,8 +284,8 @@ pub fn start_synchronize(plan: SyncPlanView) -> i64 {
                     SyncActionView::DeleteLeft => SyncAction::DeleteLeft,
                     SyncActionView::DeleteRight => SyncAction::DeleteRight,
                 },
-                left: item.left.map(SideInfoView::to_ops),
-                right: item.right.map(SideInfoView::to_ops),
+                left: item.left.map(SideInfoView::into_ops),
+                right: item.right.map(SideInfoView::into_ops),
             })
             .collect(),
     };

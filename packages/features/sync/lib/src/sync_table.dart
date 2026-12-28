@@ -251,6 +251,9 @@ class _Empty extends StatelessWidget {
     final String? text = switch (state.phase) {
       SyncPhase.idle => l10n.syncStartHint,
       SyncPhase.comparing => null,
+      SyncPhase.compared
+          when !state.complete || state.error != null || state.unreadable > 0 =>
+        null,
       SyncPhase.compared when state.rowCount == 0 => l10n.syncIdentical,
       SyncPhase.compared => l10n.syncNoRows,
     };

@@ -67,8 +67,8 @@ fn a_copy_records_the_topmost_item_it_made() {
     fs::write(src.join("deep/a.txt"), b"a").unwrap();
     let dest = dir.path().join("dest");
     let changes = recorded(&request(OpKind::Copy, vec![src.clone()], Some(&dest)));
-    assert_eq!(changes.len(), 1);
-    assert!(matches!(&changes[0], Change::Created { path, fingerprint: None } if path == &dest.join("src")));
+    assert_eq!(changes, [Change::created(&dest.join("src"))]);
+    assert!(undo::check(&step(changes)).issues.is_empty());
 
     // Into the folder that is there now: a merge records each new item,
     // and an overwrite as lost, not as made.
@@ -76,9 +76,9 @@ fn a_copy_records_the_topmost_item_it_made() {
     fs::write(src.join("deep/a.txt"), b"new a").unwrap();
     let changes = recorded(&request(OpKind::Copy, vec![src.clone()], Some(&dest)));
     assert!(changes.contains(&Change::Overwritten { path: dest.join("src/deep/a.txt") }));
-    assert!(changes.iter().any(|c| matches!(
-        c,
-        Change::Created { path, fingerprint: Some(f) } if path == &dest.join("src/b.txt") && f.size == 1
+    let copied = dest.join("src/b.txt");
+    assert!(changes.iter().any(|c| matches!(c,
+        Change::Created { path, identity: Some(_), fingerprint: Some(f) } if path == &copied && f.size == 1
     )));
     assert!(!made(&changes, &dest.join("src")));
 }
@@ -209,11 +209,12 @@ fn trashed_items_come_back_and_go_again() {
         return;
     }
     let changes = ctx.recorded();
-    assert!(matches!(&changes[..], [Change::Trashed { .. }]));
+    let [Change::Trashed { receipt }] = changes.as_slice() else { panic!("missing trash receipt") };
+    let original = receipt.original.clone();
     assert!(undo::check(&step(changes.clone())).issues.is_empty());
     let inverse = walk(changes);
     assert_eq!(fs::read(&file).unwrap(), b"t");
-    assert!(matches!(&inverse[..], [Change::Created { .. }]));
+    assert_eq!(inverse, [Change::created(&original)]);
     // Redo trashes it again; undo once more leaves the trash as it was.
     let again = walk(inverse);
     assert!(!file.exists());

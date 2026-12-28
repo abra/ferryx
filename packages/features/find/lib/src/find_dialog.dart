@@ -188,7 +188,7 @@ class _FindDialogState extends State<_FindDialog> {
     final content = _content.text;
     final size = int.tryParse(_sizeValue.text.trim());
     return FindRequest(
-      root: _root.text.trim().isEmpty ? widget.root : _root.text.trim(),
+      root: _root.text.isEmpty ? widget.root : _root.text,
       name: _name.text.trim(),
       nameIsRegex: _regex,
       content: content.isEmpty

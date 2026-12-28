@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:domain_models/domain_models.dart';
@@ -13,7 +14,7 @@ enum SyncPhase {
   idle,
   comparing,
 
-  /// A comparison ended (or was stopped): the rows are there to act on.
+  /// A comparison ended or was stopped. Partial rows remain visible.
   compared,
 }
 
@@ -33,8 +34,8 @@ class SyncState {
   const SyncState({
     required this.options,
     this.phase = SyncPhase.idle,
-    this.left = '',
-    this.right = '',
+    this.request,
+    this.complete = false,
     this.rows = const [],
     this.rowCount = 0,
     this.visible = const [],
@@ -54,9 +55,13 @@ class SyncState {
   final CompareOptions options;
   final SyncPhase phase;
 
-  /// The folders of the comparison shown.
-  final String left;
-  final String right;
+  /// Inputs that produced these rows, independent of local filters and actions.
+  final FolderCompareRequest? request;
+  String get left => request?.left ?? '';
+  String get right => request?.right ?? '';
+
+  /// Only a final update can make a comparison eligible for synchronization.
+  final bool complete;
   final List<CompareRow> rows;
   final int rowCount;
 
@@ -90,6 +95,12 @@ class SyncState {
 
   bool get running => phase == SyncPhase.comparing;
 
+  bool get canSynchronize =>
+      complete &&
+      error == null &&
+      !summary.isEmpty &&
+      (unreadable == 0 || summary.toDelete == 0);
+
   /// The row shown at [index] of the table.
   CompareRow rowAt(int index) => rows[visible[index]];
 
@@ -102,8 +113,7 @@ class SyncState {
   SyncState copyWith({
     CompareOptions? options,
     SyncPhase? phase,
-    String? left,
-    String? right,
+    bool? complete,
     List<CompareRow>? rows,
     int? rowCount,
     List<int>? visible,
@@ -117,14 +127,11 @@ class SyncState {
     bool clearCurrent = false,
     int? unreadable,
     String? error,
-    bool clearError = false,
-    SyncProblem? problem,
-    bool clearProblem = false,
   }) => SyncState(
     options: options ?? this.options,
     phase: phase ?? this.phase,
-    left: left ?? this.left,
-    right: right ?? this.right,
+    request: request,
+    complete: complete ?? this.complete,
     rows: rows ?? this.rows,
     rowCount: rowCount ?? this.rowCount,
     visible: visible ?? this.visible,
@@ -136,8 +143,8 @@ class SyncState {
     files: files ?? this.files,
     current: clearCurrent ? null : (current ?? this.current),
     unreadable: unreadable ?? this.unreadable,
-    error: clearError ? null : (error ?? this.error),
-    problem: clearProblem ? null : (problem ?? this.problem),
+    error: error ?? this.error,
+    problem: problem,
     revision: revision + 1,
   );
 }
@@ -188,43 +195,54 @@ class SyncCubit extends Cubit<SyncState> {
         : _same(left, right)
         ? SyncProblem.sameFolder
         : null;
+    final options = state.options;
     if (problem != null) {
-      final stopping = stop();
-      emit(state.copyWith(problem: problem, clearError: true));
+      final stopping = _task.stop();
+      _reset(options, problem: problem);
       await stopping;
       return;
     }
-    _onOptions?.call(state.options);
+    _onOptions?.call(options);
+    final request = FolderCompareRequest(
+      left: left,
+      right: right,
+      recursive: options.recursive,
+      compareContent: options.byContent,
+      timeTolerance: Duration(seconds: options.fatTime ? 2 : 1),
+      includeHidden: options.includeHidden,
+      nameMask: mask.trim(),
+    );
+    _reset(options, request: request);
+    await _task.start(() => _service.compare(request));
+  }
+
+  /// Discard the previous plan as soon as a scan input changes. TaskSession
+  /// detaches the old updates synchronously, even before the id is known.
+  void invalidate() {
+    if (isClosed || state.request == null) return;
+    unawaited(_task.stop());
+    _reset(state.options);
+  }
+
+  void _reset(
+    CompareOptions options, {
+    FolderCompareRequest? request,
+    SyncProblem? problem,
+  }) {
     _rows = [];
     _visible = [];
     _actions = Uint8List(0);
     _groups = {};
     emit(
       SyncState(
-        options: state.options,
-        phase: SyncPhase.comparing,
-        left: left,
-        right: right,
+        options: options,
+        phase: request == null ? SyncPhase.idle : SyncPhase.comparing,
+        request: request,
+        problem: problem,
         rows: _rows,
         visible: _visible,
         actions: _actions,
         revision: state.revision + 1,
-      ),
-    );
-    final options = state.options;
-    await _task.start(
-      () => _service.compare(
-        FolderCompareRequest(
-          left: left,
-          right: right,
-          recursive: options.recursive,
-          compareContent: options.byContent,
-          timeTolerance: Duration(seconds: options.fatTime ? 2 : 1),
-          includeHidden: options.includeHidden,
-          // Names pair as the desktop's file systems usually compare them.
-          caseSensitive: false,
-          nameMask: mask.trim(),
-        ),
       ),
     );
   }
@@ -290,7 +308,7 @@ class SyncCubit extends Cubit<SyncState> {
         clearCurrent: update.done || update.current == null,
         unreadable: state.unreadable + update.errors.length,
         error: update.error,
-        clearProblem: true,
+        complete: update.done,
       ),
     );
   }
@@ -307,6 +325,15 @@ class SyncCubit extends Cubit<SyncState> {
   /// set each row's action anew (what the user changed by hand goes).
   void setOptions(CompareOptions options) {
     final old = state.options;
+    if (options.recursive != old.recursive ||
+        options.byContent != old.byContent ||
+        options.fatTime != old.fatTime ||
+        options.includeHidden != old.includeHidden) {
+      unawaited(_task.stop());
+      _reset(options);
+      _onOptions?.call(options);
+      return;
+    }
     final refilter =
         options.showLeftOnly != old.showLeftOnly ||
         options.showRightOnly != old.showRightOnly ||
@@ -411,27 +438,35 @@ class SyncCubit extends Cubit<SyncState> {
   // ─── Synchronizing ───
 
   /// The plan of the rows shown with an action.
-  SyncPlan plan({required bool preserveAttributes, required bool verify}) =>
-      SyncPlan(
-        left: state.left,
-        right: state.right,
-        recursive: state.options.recursive,
-        preserveAttributes: preserveAttributes,
-        verify: verify,
-        items: [
-          for (final index in _visible)
-            if (RowAction.values[_actions[index]].sync case final action?)
-              SyncItem(row: _rows[index], action: action),
-        ],
-      );
+  SyncPlan plan({required bool preserveAttributes, required bool verify}) {
+    final request = state.request;
+    if (request == null || !state.canSynchronize) {
+      throw StateError('No completed comparison with eligible actions');
+    }
+    return SyncPlan(
+      left: request.left,
+      right: request.right,
+      recursive: request.recursive,
+      preserveAttributes: preserveAttributes,
+      verify: verify,
+      items: [
+        for (final index in _visible)
+          if (RowAction.values[_actions[index]].sync case final action?)
+            SyncItem(row: _rows[index], action: action),
+      ],
+    );
+  }
 
-  /// Starts the synchronization; answers the operation's id.
-  Future<int> synchronize({
+  /// Returns the operation id, or null if the plan is no longer valid.
+  Future<int?> synchronize({
     required bool preserveAttributes,
     required bool verify,
-  }) => _service.synchronize(
-    plan(preserveAttributes: preserveAttributes, verify: verify),
-  );
+  }) async {
+    if (isClosed || !state.canSynchronize) return null;
+    return _service.synchronize(
+      plan(preserveAttributes: preserveAttributes, verify: verify),
+    );
+  }
 
   @override
   Future<void> close() async {

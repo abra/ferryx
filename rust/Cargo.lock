@@ -1540,6 +1540,7 @@ dependencies = [
  "reqwest",
  "russh",
  "russh-sftp",
+ "rustix",
  "rustls",
  "rustls-platform-verifier",
  "serde",
@@ -1554,6 +1555,7 @@ dependencies = [
  "trash",
  "unrar-rs",
  "walkdir",
+ "windows-sys 0.61.2",
  "zip 2.6.1",
  "zstd",
 ]

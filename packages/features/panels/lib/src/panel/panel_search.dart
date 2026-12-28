@@ -29,13 +29,14 @@ extension PanelSearchTabs on PanelCubit {
         state.tabs[index].search?.generation != search.generation) {
       return;
     }
+    final current = state.tabs[index];
     _emitSearchState(
       state.withTab(
         index,
-        state.tabs[index].copyWith(search: search.copyWith(running: false)),
+        current.copyWith(search: current.search!.copyWith(running: false)),
       ),
     );
-    await _sortSearch(tab.id, search.generation, tab.sort, finished: true);
+    await _sortSearch(tab.id, search.generation, current.sort, finished: true);
   }
 
   Future<void> _stopSearch(String id) async {
@@ -53,8 +54,10 @@ extension PanelSearchTabs on PanelCubit {
     final service = _find;
     final before = state.tabs.elementAtOrNull(index);
     if (service == null || before == null || isClosed) return;
+    final load = _loads[before.id];
     await _stopSearch(before.id);
-    if (isClosed || state.tabs.elementAtOrNull(index)?.id != before.id) return;
+    index = state.tabs.indexWhere((item) => item.id == before.id);
+    if (isClosed || index < 0 || _loads[before.id] != load) return;
     final generation = ++_searchGeneration;
     final search = PanelSearchState(
       request: request,
@@ -90,7 +93,11 @@ extension PanelSearchTabs on PanelCubit {
     final hits = <FindHit>[];
     final seen = <String>{};
     final entries = <FileEntry>[];
-    _searchHits[tab.id] = (hits: hits, entries: entries);
+    _searchHits[tab.id] = (
+      hits: hits,
+      entries: entries,
+      refreshing: refreshing,
+    );
     var finished = false;
     final paths = localPaths(request.root);
     final root = paths.normalize(request.root);
@@ -212,12 +219,17 @@ extension PanelSearchTabs on PanelCubit {
     final hits = _searchHits[id];
     final service = _find;
     final at = state.tabs.indexWhere((item) => item.id == id);
-    if (hits == null || service == null || at < 0 || isClosed) return;
+    if (service == null || at < 0 || isClosed) return;
     final before = state.tabs[at];
     if (before.search?.generation != generation) return;
+    _emitSearchState(state.withTab(at, before.copyWith(sort: sort)));
+    // A refresh keeps the previous results visible until the new set is ready.
+    if (hits == null ||
+        (hits.refreshing && before.search!.running && !finished)) {
+      return;
+    }
     final revision = (_searchSorts[id] ?? 0) + 1;
     _searchSorts[id] = revision;
-    _emitSearchState(state.withTab(at, before.copyWith(sort: sort)));
     final snapshot = List<FindHit>.of(hits.hits, growable: false);
     try {
       final order = await service.order(snapshot, sort);

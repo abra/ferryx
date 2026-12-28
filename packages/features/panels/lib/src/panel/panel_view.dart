@@ -10,6 +10,7 @@ import 'package:shortcuts/shortcuts.dart';
 
 import '../native/drop_plan.dart';
 import '../native/panel_drag_hooks.dart';
+import 'inline_rename.dart';
 import 'panel_cubit.dart';
 import 'panel_footer.dart';
 import 'panel_header.dart';
@@ -163,8 +164,6 @@ class _PanelViewState extends State<PanelView> {
     onTapDown: _onTapDown,
     onDoubleTap: _onDoubleTap,
     onSecondaryTapDown: _onSecondaryTapDown,
-    onRenameCommit: (name) => unawaited(_onRenameCommit(name)),
-    onRenameCancel: _onRenameCancel,
     drag: widget.hooks.drag,
   );
 
@@ -947,10 +946,26 @@ class _PanelViewState extends State<PanelView> {
         final layout = _layoutOf(tab);
         final terminalTab = widget.terminal?.asTab ?? false;
         final showTabs = _showTabs(state);
-        final rename = RenameSpec(
-          caret: tab.renameCaret,
-          shortcutMap: widget.shortcutMap,
-        );
+        // Focus can leave an old editor after the user has switched tabs.
+        final target = tab.renameTarget;
+        final rename = target == null
+            ? null
+            : InlineRename(
+                key: ValueKey(target),
+                name: tab.rows[tab.renaming!].name,
+                caret: tab.renameCaret,
+                shortcutMap: widget.shortcutMap,
+                onCommit: (name) {
+                  if (_cubit.state.active?.renameTarget == target) {
+                    unawaited(_onRenameCommit(name));
+                  }
+                },
+                onCancel: () {
+                  if (_cubit.state.active?.renameTarget == target) {
+                    _onRenameCancel();
+                  }
+                },
+              );
         return GestureDetector(
           behavior: HitTestBehavior.translucent,
           onTapDown: (_) {

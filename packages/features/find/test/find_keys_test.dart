@@ -47,7 +47,7 @@ void main() {
             builder: (context) => TextButton(
               onPressed: () => result = showFindDialog(
                 context,
-                root: '/home',
+                root: '/home ',
                 find: service,
                 onView: (_) async {},
               ),
@@ -68,7 +68,8 @@ void main() {
     await tester.enterText(find.byWidget(nameField()), '*.md');
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pump();
-    verify(() => service.start(any())).called(1);
+    final request = verify(() => service.start(captureAny())).captured.single;
+    expect((request as FindRequest).root, '/home ');
     final l10n = lookupFerryxLocalizations(const Locale('en'));
     expect(
       tester
@@ -97,8 +98,8 @@ void main() {
         const FindUpdate(
           findId: 7,
           hits: [
-            FindHit(path: '/home/a.md', isDir: false, size: 4),
-            FindHit(path: '/home/docs/b.md', isDir: false, size: 4),
+            FindHit(path: '/home /a.md', isDir: false, size: 4),
+            FindHit(path: '/home /docs/b.md', isDir: false, size: 4),
           ],
         ),
       )
@@ -122,6 +123,6 @@ void main() {
     );
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
-    expect(await result, '/home/a.md');
+    expect(await result, '/home /a.md');
   });
 }

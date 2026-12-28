@@ -6,6 +6,7 @@ import 'package:component_library/component_library.dart';
 import 'package:domain_models/domain_models.dart';
 import 'package:ferryx_localizations/ferryx_localizations.dart';
 import 'package:file_repository/file_repository.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
@@ -743,6 +744,53 @@ void main() {
     expect(find.byType(AppIconButton), findsWidgets);
     expect(find.textContaining('quarterly numbers'), findsOneWidget);
   });
+
+  testWidgets(
+    'scrolling text does not repaint the unchanged title',
+    (tester) async {
+      bytes = Uint8List.fromList(
+        utf8.encode(List.generate(200, (i) => 'Line $i').join('\n')),
+      );
+      await open(tester);
+      await tester.pumpAndSettle();
+      final scroll = tester.state<ScrollableState>(
+        find.byType(Scrollable).last,
+      );
+      final title = find.textContaining('notes.txt');
+      expect(title, findsOneWidget);
+      final seen = <int>{};
+      var frame = 0;
+      var rebuilt = 0;
+      final old = debugOnProfilePaint;
+      try {
+        final paragraph = tester.renderObject<RenderParagraph>(title);
+        debugOnProfilePaint = (child) {
+          if (identical(child, paragraph) && !child.isRepaintBoundary) {
+            seen.add(frame);
+          }
+        };
+        for (frame = -10; frame < 0; frame++) {
+          final widget = tester.widget(title);
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(tester.widget(title), same(widget));
+        }
+        expect(seen, isEmpty);
+        for (frame = 0; frame < 10; frame++) {
+          final widget = tester.widget(title);
+          scroll.position.jumpTo(40.0 * (frame + 1));
+          await tester.pump(const Duration(milliseconds: 16));
+          if (!identical(widget, tester.widget(title))) rebuilt++;
+        }
+      } finally {
+        debugOnProfilePaint = old;
+      }
+      expect(scroll.position.pixels, 400);
+      expect(
+        (titleRebuilds: rebuilt, titlePaintFrames: seen.length),
+        (titleRebuilds: 0, titlePaintFrames: 0),
+      );
+    },
+  );
 
   testWidgets('scroll keys reach the text viewport from the viewer focus', (
     tester,

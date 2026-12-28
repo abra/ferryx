@@ -4,6 +4,7 @@ import 'package:component_library/component_library.dart';
 import 'package:domain_models/domain_models.dart';
 import 'package:ferryx_localizations/ferryx_localizations.dart';
 import 'package:file_repository/file_repository.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
@@ -81,7 +82,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
   final _findController = TextEditingController();
   final _scroll = ScrollController();
   LineLayout? _layout;
-  int _topLine = 0;
+  final _topLine = ValueNotifier<int>(0);
 
   @override
   void initState() {
@@ -107,6 +108,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
   void dispose() {
     _scroll.removeListener(_onScrolled);
     _scroll.dispose();
+    _topLine.dispose();
     _findController.dispose();
     _findFocus.dispose();
     _previewFindFocus.dispose();
@@ -139,8 +141,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
     if (_cubit.state.mode == ViewerMode.preview) return;
     final layout = _layout;
     if (layout == null || !_scroll.hasClients) return;
-    final line = layout.lineAtOffset(_scroll.offset);
-    if (line != _topLine) setState(() => _topLine = line);
+    _topLine.value = layout.lineAtOffset(_scroll.offset);
   }
 
   void _onLayout(LineLayout layout) => _layout = layout;
@@ -460,7 +461,7 @@ class _Frame extends StatelessWidget {
   final ValueChanged<double> onDocumentFontSizeChanged;
   final FocusNode documentFocus;
   final bool autofocus;
-  final int topLine;
+  final ValueListenable<int> topLine;
   final VoidCallback? onFocusFiles;
   final FocusNode contentFocus;
   final FocusNode findFocus;
@@ -558,15 +559,20 @@ class _Frame extends StatelessWidget {
             ),
           ),
         ),
-        _StatusBar(
-          state: state,
-          topLine: topLine,
-          document: isDocumentName(source.displayName),
-          shortcutMap: shortcutMap,
-          showFiles: onFocusFiles != null,
-          findFocus: findFocus,
-          previewFindFocus: previewFindFocus,
-          searchablePreview: _searchablePreview(source.displayName),
+        RepaintBoundary(
+          child: ValueListenableBuilder<int>(
+            valueListenable: topLine,
+            builder: (context, line, _) => _StatusBar(
+              state: state,
+              topLine: line,
+              document: isDocumentName(source.displayName),
+              shortcutMap: shortcutMap,
+              showFiles: onFocusFiles != null,
+              findFocus: findFocus,
+              previewFindFocus: previewFindFocus,
+              searchablePreview: _searchablePreview(source.displayName),
+            ),
+          ),
         ),
       ],
     );

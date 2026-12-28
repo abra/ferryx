@@ -43,10 +43,13 @@ pub fn trash_items(paths: &[PathBuf]) -> Vec<VfsResult<TrashReceipt>> {
 
 /// Checks each path just before moving it. Rejected items have no receipt or error.
 pub fn trash_items_when(
-    paths: &[PathBuf],
+    paths: &[impl AsRef<Path>],
     mut ready: impl FnMut(usize, &Path) -> bool,
 ) -> Vec<Option<VfsResult<TrashReceipt>>> {
-    platform::trash_items(paths.iter().enumerate().map(|(i, path)| ready(i, path).then_some(path.as_path())))
+    platform::trash_items(paths.iter().enumerate().map(|(i, path)| {
+        let path = path.as_ref();
+        ready(i, path).then_some(path)
+    }))
 }
 
 /// Whether the item of `receipt` is still in the trash.
@@ -57,6 +60,9 @@ pub fn is_in_trash(receipt: &TrashReceipt) -> bool {
 /// Which of `receipts` are still in the trash, in order; the trash is
 /// looked at once.
 pub fn are_in_trash(receipts: &[&TrashReceipt]) -> Vec<bool> {
+    if receipts.is_empty() {
+        return Vec::new();
+    }
     platform::are_in_trash(receipts)
 }
 
@@ -189,7 +195,14 @@ mod platform {
                 let Some(trashed) = receipt.token.as_deref().map(Path::new) else {
                     return Err(not_in_trash(receipt));
                 };
-                std::fs::rename(trashed, &receipt.original).map_err(|e| VfsError::io(&e, trashed))
+                crate::native::rename_noreplace(trashed, &receipt.original).map_err(|error| {
+                    let path = if error.kind() == std::io::ErrorKind::AlreadyExists {
+                        &receipt.original
+                    } else {
+                        trashed
+                    };
+                    VfsError::io(&error, path)
+                })
             })
             .collect()
     }
@@ -318,6 +331,26 @@ mod platform {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn put_back_protects_an_item_that_arrived_after_the_batch_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("original");
+        let trashed = dir.path().join("trashed");
+        std::fs::write(&trashed, b"old").unwrap();
+        let receipt = TrashReceipt {
+            original: original.clone(),
+            token: Some(trashed.to_string_lossy().into_owned()),
+            time_deleted: 0,
+        };
+        std::fs::write(&original, b"new").unwrap();
+        // Exercise the last move directly, after the outer existence check.
+        let outcomes = platform::put_back_all(&[&receipt]);
+        assert_eq!(outcomes[0].as_ref().unwrap_err().kind, VfsErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&original).unwrap(), b"new");
+        assert_eq!(std::fs::read(&trashed).unwrap(), b"old");
+    }
 
     /// Trashes files of a temporary folder under the home folder (so they
     /// go to the user's own trash, not a volume's), then puts them back.

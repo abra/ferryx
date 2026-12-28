@@ -28,7 +28,7 @@ class RowsThumbnails extends StatefulWidget {
   final PanelTabState tab;
   final bool active;
   final RowCallbacks callbacks;
-  final RenameSpec rename;
+  final InlineRename? rename;
   final ValueChanged<PanelGeometry> onGeometry;
   final ThumbnailProvider? provider;
   final GlobalKey? cursorKey;
@@ -118,8 +118,8 @@ class _RowsThumbnailsState extends State<RowsThumbnails> {
       widget.provider,
       widget.callbacks,
       widget.cursorKey,
-      widget.rename.caret,
-      widget.rename.shortcutMap,
+      widget.rename?.caret,
+      widget.rename?.shortcutMap,
     ),
     child: _viewport,
   );
@@ -171,7 +171,10 @@ class _RowsThumbnailsState extends State<RowsThumbnails> {
                   builder: (context) {
                     final entry = widget.tab.rows[index];
                     final look = RowViewport.lookOf(context, index);
-                    final renaming = widget.tab.renaming == index;
+                    final rename = widget.tab.renaming == index
+                        ? widget.rename
+                        : null;
+                    final renaming = rename != null;
                     return Semantics(
                       selected: look.selected,
                       focusable: true,
@@ -239,30 +242,17 @@ class _RowsThumbnailsState extends State<RowsThumbnails> {
                                     child: Row(
                                       children: [
                                         Expanded(
-                                          child: renaming
-                                              ? InlineRename(
-                                                  name: entry.name,
-                                                  caret: widget.rename.caret,
-                                                  shortcutMap:
-                                                      widget.rename.shortcutMap,
-                                                  onCommit: widget
-                                                      .callbacks
-                                                      .onRenameCommit,
-                                                  onCancel: widget
-                                                      .callbacks
-                                                      .onRenameCancel,
-                                                )
-                                              : AppMiddleEllipsis(
-                                                  entry.name,
-                                                  style: context
-                                                      .text
-                                                      .bodyMedium!
-                                                      .copyWith(
-                                                        color: look.foreground(
-                                                          context,
-                                                        ),
+                                          child:
+                                              rename ??
+                                              AppMiddleEllipsis(
+                                                entry.name,
+                                                style: context.text.bodyMedium!
+                                                    .copyWith(
+                                                      color: look.foreground(
+                                                        context,
                                                       ),
-                                                ),
+                                                    ),
+                                              ),
                                         ),
                                         if (look.selected)
                                           Icon(

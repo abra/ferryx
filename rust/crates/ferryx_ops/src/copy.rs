@@ -384,17 +384,9 @@ fn copy_dir(
         }
         needs_conflict = true;
     };
-    let move_folder = made && !matches!(mode, CopyMode::Copy);
-    let folder_mark = move_folder.then(|| ctx.record_mark());
-    if made {
-        // An ordinary copy keeps one record for a tree. A move must
-        // remove each folder separately, after moving its recorded items.
-        if move_folder {
-            ctx.record_move_folder(&target);
-        } else {
-            ctx.record_created(&target);
-        }
-    }
+    // An ordinary copy keeps one record for a tree. A move must
+    // remove each folder separately, after moving its recorded items.
+    let folder_mark = if made { ctx.record_creation(&target, !matches!(mode, CopyMode::Copy)) } else { None };
     let (children, mut complete) = read_children(ctx, source, mode)?;
     for child in children {
         let child_target = target.join(file_name(&child));
@@ -405,7 +397,7 @@ fn copy_dir(
         preserve_dir(source, &target, meta);
         // On macOS preserving attributes can set the creation date.
         if let Some(mark) = folder_mark {
-            ctx.refresh_move_folder(mark, &target);
+            ctx.refresh_folder(mark, &target);
         }
     }
     if !matches!(mode, CopyMode::Copy) && complete {

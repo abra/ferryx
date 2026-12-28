@@ -172,6 +172,56 @@ void main() {
     verifyNever(() => files.openListing(any(), any(), any()));
   });
 
+  test('sorting a refreshing tab waits for its new results', () async {
+    await panel.newSearchTab(request);
+    updates.add(
+      FindUpdate(findId: 1, hits: [hit('/root/old.txt')], done: true),
+    );
+    await settle();
+    await panel.refresh();
+    await panel.sortReverse();
+    final sort = panel.state.active!.sort;
+    expect(sort.descending, isTrue);
+    expect(panel.state.active!.rows.single.name, 'old.txt');
+    updates.add(FindUpdate(findId: 2, hits: [hit('/root/new.txt')]));
+    await settle();
+    expect(panel.state.active!.rows.single.name, 'old.txt');
+    verifyNever(() => find.order(any(), sort));
+    updates.add(const FindUpdate(findId: 2, done: true));
+    await settle();
+    expect(panel.state.active!.rows.single.name, 'new.txt');
+    verify(() => find.order(any(), sort)).called(1);
+  });
+
+  test('an immediate sort survives restarting the query', () async {
+    await panel.newSearchTab(request);
+    updates.add(
+      FindUpdate(findId: 1, hits: [hit('/root/old.txt')], done: true),
+    );
+    await settle();
+    final refreshing = panel.refresh();
+    await panel.sortReverse();
+    await refreshing;
+    expect(panel.state.active!.sort.descending, isTrue);
+    expect(panel.state.active!.rows.single.name, 'old.txt');
+  });
+
+  test('flat view leaves running and finished search tabs intact', () async {
+    await panel.newSearchTab(request);
+    await panel.toggleFlatView();
+    expect(panel.state.active!.search!.running, isTrue);
+    updates.add(
+      FindUpdate(findId: 1, hits: [hit('/root/one.txt')], done: true),
+    );
+    await settle();
+    await panel.toggleFlatView();
+    final tab = panel.state.active!;
+    expect(tab.isFlat, isFalse);
+    expect(tab.search!.running, isFalse);
+    expect(tab.rows.single.name, 'one.txt');
+    verifyNever(() => files.openFlatListing(any(), any(), any()));
+  });
+
   test(
     'refresh keeps the shown results until the replacement query completes',
     () async {

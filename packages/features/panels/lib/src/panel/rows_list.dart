@@ -18,28 +18,15 @@ class RowCallbacks {
     required this.onTapDown,
     required this.onDoubleTap,
     required this.onSecondaryTapDown,
-    required this.onRenameCommit,
-    required this.onRenameCancel,
     this.drag,
   });
 
   final void Function(int index, {bool toggle, bool range}) onTapDown;
   final void Function(int index) onDoubleTap;
   final void Function(int index, Offset globalPosition) onSecondaryTapDown;
-  final void Function(String name) onRenameCommit;
-  final VoidCallback onRenameCancel;
 
   /// Rows dragged out, files dropped on folder rows; none without it.
   final PanelDragHooks? drag;
-}
-
-/// How a row's rename field is built: the caret's place and the keys it
-/// keeps from the panel.
-class RenameSpec {
-  const RenameSpec({required this.caret, required this.shortcutMap});
-
-  final RenameCaret caret;
-  final ShortcutMap shortcutMap;
 }
 
 /// Keep the viewport mounted while the cursor, selection or drop target moves.
@@ -189,7 +176,7 @@ class RowsList extends StatefulWidget {
   final RowCallbacks callbacks;
   final ValueChanged<SortField> onSort;
   final ValueChanged<PanelGeometry> onGeometry;
-  final RenameSpec rename;
+  final InlineRename? rename;
 
   /// Goes on the cursor's row while it is built, so the window can open a
   /// menu by it.
@@ -324,8 +311,8 @@ class _RowsListState extends State<RowsList> {
       widget.layout,
       widget.callbacks,
       widget.cursorKey,
-      widget.rename.caret,
-      widget.rename.shortcutMap,
+      widget.rename?.caret,
+      widget.rename?.shortcutMap,
     ),
     child: _viewport,
   );
@@ -446,7 +433,7 @@ class _ListRow extends StatelessWidget {
   final List<double> widths;
   final RowLook look;
   final bool renaming;
-  final RenameSpec rename;
+  final InlineRename? rename;
   final RowCallbacks callbacks;
   final double height;
   final GlobalKey? cursorKey;
@@ -505,15 +492,7 @@ class _ListRow extends StatelessWidget {
                       child: RowName(
                         entry: entry,
                         look: look,
-                        field: renaming
-                            ? InlineRename(
-                                name: entry.name,
-                                caret: rename.caret,
-                                shortcutMap: rename.shortcutMap,
-                                onCommit: callbacks.onRenameCommit,
-                                onCancel: callbacks.onRenameCancel,
-                              )
-                            : null,
+                        field: renaming ? rename : null,
                       ),
                     ),
                     for (var i = 0; i < columns.length; i++) ...[

@@ -27,6 +27,7 @@ void main() {
   final en = lookupFerryxLocalizations(const Locale('en'));
   late _Files files;
   late _Operations operations;
+  late StreamController<OperationProgress> progress;
   late PreferencesService preferences;
   late PanelCubit cubit;
   late FocusNode focus;
@@ -89,9 +90,8 @@ void main() {
     when(
       () => files.sortFlatListing(any(), any(), any()),
     ).thenAnswer((_) async => const [0, 1]);
-    when(
-      () => operations.progress,
-    ).thenAnswer((_) => const Stream<OperationProgress>.empty());
+    progress = StreamController<OperationProgress>();
+    when(() => operations.progress).thenAnswer((_) => progress.stream);
     cubit = PanelCubit(
       side: PanelSide.left,
       files: files,
@@ -109,6 +109,7 @@ void main() {
       await walk.close();
     }
     await cubit.close();
+    await progress.close();
     await preferences.dispose();
   });
 
@@ -183,6 +184,48 @@ void main() {
     batches.add(const FlatBatch(generation: 1, done: true, count: 2));
     await tester.pump();
     await tester.pump();
+  }
+
+  for (final root in [r'C:\docs', r'\\server\share\docs']) {
+    test('flat view walks $root again after changes inside the tree', () async {
+      await cubit.open(Location.native(root));
+      await cubit.toggleFlatView();
+      batches.add(const FlatBatch(generation: 1, done: true));
+      await Future<void>.delayed(Duration.zero);
+
+      progress.add(
+        OperationProgress(
+          id: 1,
+          kind: OpKind.delete,
+          state: OpState.done,
+          sources: ['$root-other\\file'],
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(walks, hasLength(1));
+      progress.add(
+        OperationProgress(
+          id: 2,
+          kind: OpKind.delete,
+          state: OpState.done,
+          sources: ['$root\\deep\\file'],
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(walks, hasLength(2));
+      batches.add(const FlatBatch(generation: 1, done: true));
+      await Future<void>.delayed(Duration.zero);
+      progress.add(
+        OperationProgress(
+          id: 3,
+          kind: OpKind.copy,
+          state: OpState.done,
+          destination: '$root\\deep',
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(walks, hasLength(3));
+    });
   }
 
   testWidgets(

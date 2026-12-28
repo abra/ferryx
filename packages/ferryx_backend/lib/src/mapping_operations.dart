@@ -89,6 +89,7 @@ d.SideInfo sideInfoFromView(rust.SideInfoView view) => d.SideInfo(
   modifiedMs: view.modifiedMs,
   isDir: view.isDir,
   isSymlink: view.isSymlink,
+  directoryIdentity: view.directoryIdentity,
 );
 
 rust.SideInfoView sideInfoToView(d.SideInfo side) => rust.SideInfoView(
@@ -96,6 +97,7 @@ rust.SideInfoView sideInfoToView(d.SideInfo side) => rust.SideInfoView(
   modifiedMs: side.modifiedMs,
   isDir: side.isDir,
   isSymlink: side.isSymlink,
+  directoryIdentity: side.directoryIdentity,
 );
 
 d.CompareState compareStateFromView(rust.CompareStateView state) =>

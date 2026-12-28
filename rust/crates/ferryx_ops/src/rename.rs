@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use ferryx_vfs::error::{IoAt, VfsError};
+use ferryx_vfs::native::{rename_noreplace, rename_target};
 use serde::{Deserialize, Serialize};
 
 use crate::journal::Change;
@@ -32,17 +33,20 @@ pub fn apply_recorded(pairs: &[(PathBuf, String)]) -> (Vec<RenameFailure>, Vec<C
 
 fn apply_inner(pairs: &[(PathBuf, String)], done: &mut Vec<Change>) -> Vec<RenameFailure> {
     let mut failures = Vec::new();
-    let active: Vec<&(PathBuf, String)> = pairs
-        .iter()
-        .filter(|(p, n)| p.file_name().map(|f| f.to_string_lossy() != n.as_str()).unwrap_or(false))
-        .collect();
-    let old_paths: HashSet<PathBuf> = active.iter().map(|(p, _)| p.clone()).collect();
-    let targets: Vec<PathBuf> = active.iter().map(|(p, n)| p.with_file_name(n)).collect();
-    let needs_staging = targets.iter().any(|t| old_paths.contains(t));
+    let mut active = Vec::with_capacity(pairs.len());
+    for (path, name) in pairs {
+        match rename_target(path, name) {
+            Ok(target) if target != *path => active.push((path, target)),
+            Ok(_) => {}
+            Err(e) => failures.push(RenameFailure { path: path.clone(), message: e.message }),
+        }
+    }
+    let old_paths: HashSet<_> = active.iter().map(|(p, _)| p.as_path()).collect();
+    let needs_staging = active.iter().any(|(_, t)| old_paths.contains(t.as_path()));
     if !needs_staging {
-        for ((path, _), target) in active.iter().zip(&targets) {
-            match rename_checked(path, target) {
-                Ok(()) => done.push(Change::moved(path, target)),
+        for (path, target) in active {
+            match rename_checked(path, &target) {
+                Ok(()) => done.push(Change::moved(path, &target)),
                 Err(e) => failures.push(RenameFailure { path: path.clone(), message: e.message }),
             }
         }
@@ -50,10 +54,10 @@ fn apply_inner(pairs: &[(PathBuf, String)], done: &mut Vec<Change>) -> Vec<Renam
     }
     // Stage through unique temporary names, then land each on its target.
     let mut staged: Vec<(PathBuf, PathBuf, PathBuf)> = Vec::new();
-    for (i, ((path, _), target)) in active.iter().zip(&targets).enumerate() {
+    for (i, (path, target)) in active.into_iter().enumerate() {
         let temp = path.with_file_name(format!(".ferryx-rename-{}-{i}", std::process::id()));
-        match std::fs::rename(path, &temp).at(path) {
-            Ok(()) => staged.push((path.clone(), temp, target.clone())),
+        match rename_checked(path, &temp) {
+            Ok(()) => staged.push((path.clone(), temp, target)),
             Err(e) => failures.push(RenameFailure { path: path.clone(), message: e.message }),
         }
     }
@@ -76,26 +80,42 @@ fn apply_inner(pairs: &[(PathBuf, String)], done: &mut Vec<Change>) -> Vec<Renam
 }
 
 fn rename_checked(from: &Path, to: &Path) -> Result<(), VfsError> {
-    if to.symlink_metadata().is_ok() && !same_case_insensitive(from, to) {
-        return Err(VfsError::new(
-            ferryx_vfs::VfsErrorKind::AlreadyExists,
-            Some(to),
-            format!("{} already exists", to.display()),
-        ));
-    }
-    std::fs::rename(from, to).at(from)
-}
-
-fn same_case_insensitive(a: &Path, b: &Path) -> bool {
-    a.parent() == b.parent()
-        && a.file_name().map(|n| n.to_string_lossy().to_lowercase())
-            == b.file_name().map(|n| n.to_string_lossy().to_lowercase())
+    rename_noreplace(from, to).at(to)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn a_batch_name_cannot_move_a_file_out_of_its_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("folder");
+        fs::create_dir(&folder).unwrap();
+        let original = folder.join("a");
+        fs::write(&original, b"A").unwrap();
+        let failures = apply(&[(original.clone(), "../b".into())]);
+        assert_eq!(failures.len(), 1);
+        assert_eq!(fs::read(original).unwrap(), b"A");
+        assert!(!dir.path().join("b").exists());
+    }
+
+    #[test]
+    fn an_occupied_staging_name_is_preserved() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a");
+        let b = dir.path().join("b");
+        let temp = dir.path().join(format!(".ferryx-rename-{}-0", std::process::id()));
+        fs::write(&a, b"A").unwrap();
+        fs::write(&b, b"B").unwrap();
+        fs::write(&temp, b"unrelated").unwrap();
+        let failures = apply(&[(a.clone(), "b".into()), (b.clone(), "a".into())]);
+        assert!(!failures.is_empty());
+        assert_eq!(fs::read(temp).unwrap(), b"unrelated");
+        assert_eq!(fs::read(a).unwrap(), b"A");
+        assert_eq!(fs::read(b).unwrap(), b"B");
+    }
 
     #[test]
     fn swaps_names() {

@@ -12,7 +12,7 @@ use ferryx_vfs::VfsError;
 use parking_lot::{Condvar, Mutex, MutexGuard};
 
 use crate::identity::FileIdentity;
-use crate::journal::{Change, Direction, Fingerprint, Journal, Step, StepKind, StepRecord};
+use crate::journal::{Change, Direction, Journal, Step, StepKind, StepRecord};
 use crate::types::*;
 use crate::{compress, copy, delete, extract, sizes};
 
@@ -400,6 +400,22 @@ impl OpContext {
         OpContext::new(0, request, Some(listener))
     }
 
+    #[cfg(test)]
+    pub(crate) fn answering(request: &OpRequest, answer: Answer) -> Arc<Self> {
+        Arc::new_cyclic(|ctx: &std::sync::Weak<Self>| {
+            let ctx = ctx.clone();
+            Self::listened(
+                request,
+                Arc::new(move |p| {
+                    if let Some(question) = p.question {
+                        assert_eq!(question.id, 1, "unexpected second question");
+                        ctx.upgrade().unwrap().answer(question.id, answer);
+                    }
+                }),
+            )
+        })
+    }
+
     /// The whole progress, its lists complete.
     pub fn snapshot(&self) -> Progress {
         self.progress.lock().progress.clone()
@@ -716,11 +732,13 @@ impl OpContext {
         self.record_creation(path, true);
     }
 
-    pub(crate) fn refresh_move_folder(&self, mark: usize, path: &Path) {
+    pub(crate) fn refresh_folder(&self, mark: usize, path: &Path) {
         let Ok(current) = FileIdentity::of(path) else { return };
         let mut recorder = self.recorder.lock();
-        if let Some(Change::MoveFolderCreated { path: recorded, identity: Some(identity) }) =
-            recorder.changes.get_mut(mark)
+        if let Some(
+            Change::MoveFolderCreated { path: recorded, identity: Some(identity) }
+            | Change::Created { path: recorded, identity: Some(identity), .. },
+        ) = recorder.changes.get_mut(mark)
         {
             if recorded == path && identity.same_entry(current) {
                 *identity = current;
@@ -728,24 +746,27 @@ impl OpContext {
         }
     }
 
-    fn record_creation(&self, path: &Path, move_folder: bool) {
+    /// Returns the index of the new record, if this item needs its own.
+    pub(crate) fn record_creation(&self, path: &Path, move_folder: bool) -> Option<usize> {
         let mut recorder = self.recorder.lock();
         if recorder.overflow || recorder.created.contains(path) || recorder.overwritten.contains(path) {
-            return;
+            return None;
         }
         if !recorder.inside_created(path) {
             let tracked = path.to_path_buf();
             recorder.tracking_bytes = recorder.tracking_bytes.saturating_add(tracked.capacity());
             recorder.created.insert(tracked);
         } else if !move_folder {
-            return;
+            return None;
         }
         let change = if move_folder {
             Change::MoveFolderCreated { path: path.to_path_buf(), identity: FileIdentity::of(path).ok() }
         } else {
-            Change::Created { path: path.to_path_buf(), fingerprint: Fingerprint::of(path) }
+            Change::created(path)
         };
+        let mark = recorder.changes.len();
         recorder.push(change);
+        (!recorder.overflow).then_some(mark)
     }
 
     /// Records the item at `path` as replaced: its earlier contents are
@@ -1046,7 +1067,7 @@ mod tests {
                 Change::moved(&from.join("new"), &to.join("new")),
                 Change::Overwritten { path: to.join("old") },
                 Change::moved(&from.join("old"), &to.join("old")),
-                Change::Created { path: to.join("deep"), fingerprint: None },
+                Change::created(&to.join("deep")),
                 Change::moved(&from.join("deep/inner"), &to.join("deep/inner")),
             ]
         );
@@ -1061,7 +1082,7 @@ mod tests {
         assert_eq!(
             ctx.recorded(),
             vec![
-                Change::Created { path: PathBuf::from("/v2/made"), fingerprint: None },
+                Change::created(Path::new("/v2/made")),
                 Change::moved(Path::new("/v1/x"), Path::new("/v2/made/x")),
             ]
         );

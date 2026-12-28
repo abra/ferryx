@@ -49,6 +49,9 @@ sha1.workspace = true
 [target.'cfg(unix)'.dependencies]
 nix.workspace = true
 
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+rustix = { version = "1.1", features = ["fs"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2.workspace = true
 objc2-foundation.workspace = true
@@ -60,6 +63,7 @@ keyring = { workspace = true, features = ["apple-native"] }
 # Credential Manager on Windows; the Secret Service over D-Bus (zbus, pure
 # Rust) on Linux.
 [target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
 keyring = { workspace = true, features = ["windows-native"] }
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]

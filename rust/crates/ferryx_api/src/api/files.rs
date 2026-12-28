@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use ferryx_ops::journal::{Change, Fingerprint, StepKind};
+use ferryx_ops::journal::{Change, StepKind};
 use ferryx_vfs::{archive, links, native};
 
 use crate::api::types::{ApiResult, EntryView, FerryxError, FerryxErrorKind, LocationKind, LocationView};
@@ -115,7 +115,7 @@ pub fn create_hardlink(target: String, link: String) -> ApiResult<()> {
 
 /// Puts a new item on the journal: undo moves it to the trash.
 fn record_created(kind: StepKind, path: &Path) {
-    let change = Change::Created { path: path.to_path_buf(), fingerprint: Fingerprint::of(path) };
+    let change = Change::created(path);
     crate::tasks::record(kind, &[path.to_path_buf()], vec![change]);
 }
 

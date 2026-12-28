@@ -182,6 +182,117 @@ void main() {
 
   List<String> names() => [for (final r in cubit.state.active!.rows) r.name];
 
+  for (final root in [r'C:\docs', r'\\server\share\docs']) {
+    test('folder sizes reach only direct children of $root', () async {
+      final folder = Location.native(root);
+      final work = '$root\\work';
+      fs.folders[root] = [
+        FileEntry(
+          name: 'work',
+          path: work,
+          kind: EntryKind.directory,
+          isDir: true,
+        ),
+      ];
+      when(() => operations.current).thenReturn({
+        1: OperationProgress(
+          id: 1,
+          kind: OpKind.calcSizes,
+          state: OpState.running,
+          sizes: [
+            FolderSize(path: work, bytes: 4096),
+            FolderSize(path: '$work\\nested', bytes: 10),
+            FolderSize(path: '$root-other\\work', bytes: 12),
+          ],
+        ),
+      });
+      await cubit.start(null, folder);
+      await cubit.calcSizes();
+      final tab = cubit.state.active!;
+      expect(tab.folderSizes, {'work': 4096});
+      expect(tab.rows.singleWhere((entry) => entry.name == 'work').size, 4096);
+    });
+  }
+
+  test(
+    'a tab closed during startup cannot strand its neighbor',
+    () async {
+      final pending = Completer<Listing>();
+      when(() => files.openListing(any(), home, any()))
+          .thenAnswer((_) => pending.future);
+      final starting = cubit.start(
+        const SavedPanel(
+          tabs: [
+            SavedTab(location: home),
+            SavedTab(location: Location.native('/')),
+          ],
+        ),
+        home,
+      );
+      await settle();
+      expect(cubit.state.tabs.length, 2);
+      await cubit.closeTab(0);
+      pending.complete(const Listing(location: home, entries: []));
+      await starting;
+      expect(cubit.state.tabs.single.location.path, '/');
+      expect(cubit.state.tabs.single.loading, isFalse);
+    },
+  );
+
+  test('startup skips a tab already navigated by the user', () async {
+    final pending = Completer<Listing>();
+    when(() => files.openListing(any(), home, any()))
+        .thenAnswer((_) => pending.future);
+    final starting = cubit.start(
+      const SavedPanel(
+        tabs: [
+          SavedTab(location: home),
+          SavedTab(location: Location.native('/')),
+        ],
+      ),
+      home,
+    );
+    cubit.showTab(1);
+    final id = cubit.state.active!.id;
+    const docs = Location.native('/home/docs');
+    await cubit.open(docs);
+    pending.complete(const Listing(location: home, entries: []));
+    await starting;
+    expect(cubit.state.active!.id, id);
+    expect(cubit.state.active!.location, docs);
+    verifyNever(() => files.openListing(id, const Location.native('/'), any()));
+  });
+
+  test('inline rename preserves leading and trailing spaces', () async {
+    fs.folders['/home'] = [
+      fs.file('/home', 'draft '),
+      fs.file('/home', 'draft'),
+    ];
+    await cubit.start(null, home);
+    cubit.moveCursorTo(names().indexOf('draft '));
+    cubit.startRenaming();
+    await cubit.commitRename('draft ');
+    expect(cubit.state.active!.renaming, isNull);
+    verifyNever(() => files.rename(any(), any()));
+
+    when(() => files.rename(any(), any()))
+        .thenAnswer((_) async => '/home/ new ');
+    cubit.startRenaming();
+    await cubit.commitRename(' new ');
+    verify(() => files.rename('/home/draft ', ' new ')).called(1);
+  });
+
+  test('rename cancels when the same key points at another path', () async {
+    await cubit.start(null, home);
+    cubit.moveCursorTo(names().indexOf('b.txt'));
+    cubit.startRenaming();
+    fs.folders['/home'] = [fs.file('/other', 'b.txt')];
+    await cubit.refresh();
+    expect(cubit.state.active!.renaming, isNull);
+    await cubit.commitRename('late.txt');
+    verifyNever(() => files.rename(any(), any()));
+  });
+
   test('start opens the saved tabs with the cursor on the first row', () async {
     await cubit.start(
       const SavedPanel(

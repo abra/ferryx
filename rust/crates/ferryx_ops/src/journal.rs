@@ -49,7 +49,10 @@ pub struct Fingerprint {
 impl Fingerprint {
     /// The fingerprint of a file; `None` for a folder or a missing item.
     pub fn of(path: &Path) -> Option<Fingerprint> {
-        let meta = std::fs::symlink_metadata(path).ok()?;
+        Self::from_metadata(&path.symlink_metadata().ok()?)
+    }
+
+    fn from_metadata(meta: &std::fs::Metadata) -> Option<Self> {
         if meta.is_dir() {
             return None;
         }
@@ -65,7 +68,7 @@ impl Fingerprint {
 pub enum Change {
     /// An item the step made (a copy, a new folder, an archive); undone
     /// by moving it to the trash.
-    Created { path: PathBuf, fingerprint: Option<Fingerprint> },
+    Created { path: PathBuf, identity: Option<FileIdentity>, fingerprint: Option<Fingerprint> },
     /// An item that moved or was renamed; undone by the move back.
     Moved { from: PathBuf, to: PathBuf, identity: Option<FileIdentity> },
     /// An item moved to the trash; undone by putting it back.
@@ -97,6 +100,16 @@ pub struct Step {
 }
 
 impl Change {
+    pub fn created(path: &Path) -> Self {
+        let meta = path.symlink_metadata().ok();
+        #[cfg(unix)]
+        let identity = meta.as_ref().map(FileIdentity::from_metadata);
+        #[cfg(not(unix))]
+        let identity = FileIdentity::of(path).ok();
+        let fingerprint = meta.as_ref().and_then(Fingerprint::from_metadata);
+        Change::Created { path: path.to_path_buf(), identity, fingerprint }
+    }
+
     pub fn moved(from: &Path, to: &Path) -> Self {
         Change::Moved { from: from.to_path_buf(), to: to.to_path_buf(), identity: FileIdentity::of(to).ok() }
     }
@@ -468,7 +481,7 @@ mod tests {
     use super::*;
 
     fn created(path: &str) -> Change {
-        Change::Created { path: PathBuf::from(path), fingerprint: None }
+        Change::Created { path: PathBuf::from(path), identity: None, fingerprint: None }
     }
 
     fn record(kind: StepKind, changes: Vec<Change>) -> StepRecord {

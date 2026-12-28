@@ -10,7 +10,6 @@ import 'package:panels_feature/src/panel/panel_state.dart';
 import 'package:panels_feature/src/panel/recent_entries.dart';
 import 'package:panels_feature/src/panel/rows_brief.dart';
 import 'package:panels_feature/src/panel/rows_list.dart';
-import 'package:shortcuts/shortcuts.dart';
 
 void main() {
   final start = DateTime.utc(2026, 11, 11, 12);
@@ -194,12 +193,6 @@ void main() {
         onTapDown: (_, {toggle = false, range = false}) {},
         onDoubleTap: (_) {},
         onSecondaryTapDown: (_, _) {},
-        onRenameCommit: (_) {},
-        onRenameCancel: () {},
-      );
-      final rename = RenameSpec(
-        caret: RenameCaret.stem,
-        shortcutMap: ShortcutMap.forUser(TargetPlatform.macOS),
       );
       await tester.pumpWidget(
         MaterialApp(
@@ -217,7 +210,7 @@ void main() {
                       active: true,
                       callbacks: callbacks,
                       onGeometry: (_) {},
-                      rename: rename,
+                      rename: null,
                       onSort: (_) {},
                     )
                   : RowsList(
@@ -226,7 +219,7 @@ void main() {
                       active: true,
                       callbacks: callbacks,
                       onGeometry: (_) {},
-                      rename: rename,
+                      rename: null,
                       onSort: (_) {},
                     ),
             ),

@@ -105,6 +105,93 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('swapping folders invalidates the confirmed direction', (
+    tester,
+  ) async {
+    await pump(tester);
+    await compareWith(tester, [row('a.txt', CompareState.leftOnly)]);
+    final button = find.widgetWithText(OutlinedButton, en.syncSynchronize);
+    expect(tester.widget<OutlinedButton>(button).onPressed, isNotNull);
+
+    await tester.tap(find.byIcon(AppIcons.swap));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widgetList<EditableText>(find.byType(EditableText))
+          .map((e) => e.controller.text)
+          .take(2),
+      ['/right', '/left'],
+    );
+    expect(tester.widget<OutlinedButton>(button).onPressed, isNull);
+    expect(find.text('a.txt'), findsNothing);
+    verifyNever(() => service.synchronize(any()));
+  });
+
+  testWidgets(
+    'editing a mask invalidates the comparison, selecting text does not',
+    (tester) async {
+      await pump(tester);
+      await compareWith(tester, [row('a.txt', CompareState.leftOnly)]);
+      final fields = find.byType(EditableText);
+      tester.widget<EditableText>(fields.first).controller.selection =
+          const TextSelection(baseOffset: 0, extentOffset: 2);
+      await tester.pump();
+      expect(cubit.state.canSynchronize, isTrue);
+      await tester.enterText(fields.at(2), '*.jpg');
+      await tester.pump();
+      expect(cubit.state.phase, SyncPhase.idle);
+      expect(cubit.state.canSynchronize, isFalse);
+      expect(find.text('a.txt'), findsNothing);
+    },
+  );
+
+  testWidgets('changing a plan while confirming cannot submit the new plan', (
+    tester,
+  ) async {
+    await pump(tester);
+    await compareWith(tester, [row('a.txt', CompareState.leftNewer)]);
+    await tester.tap(find.text(en.syncSynchronize));
+    await tester.pumpAndSettle();
+    cubit.setAction([0], RowAction.copyToLeft);
+    await tester.tap(find.text(en.syncSynchronizeNow));
+    await tester.pumpAndSettle();
+    verifyNever(() => service.synchronize(any()));
+    expect(cubit.state.canSynchronize, isTrue);
+  });
+
+  testWidgets('comparison preserves spaces in directory names', (
+    tester,
+  ) async {
+    await pump(tester);
+    await tester.enterText(find.byType(EditableText).first, '/left ');
+    await tester.enterText(find.byType(EditableText).at(1), ' /right ');
+    await tester.tap(find.text(en.syncCompare));
+    await tester.pump();
+    final scan =
+        verify(() => service.compare(captureAny())).captured.single
+            as FolderCompareRequest;
+    expect(scan.left, '/left ');
+    expect(scan.right, ' /right ');
+  });
+
+  testWidgets('unreadable folders are never reported as identical', (
+    tester,
+  ) async {
+    await pump(tester);
+    await tester.tap(find.text(en.syncCompare));
+    await tester.pump();
+    updates.add(
+      const CompareUpdate(
+        taskId: 1,
+        errors: [CompareError(path: '/left', message: 'denied')],
+        done: true,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining(en.syncUnreadable(1)), findsOneWidget);
+    expect(find.text(en.syncIdentical), findsNothing);
+  });
+
   testWidgets('Return compares; the rows and the plan show', (tester) async {
     await pump(tester);
     expect(find.text(en.syncStartHint), findsOneWidget);

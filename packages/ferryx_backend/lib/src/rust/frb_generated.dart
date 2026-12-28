@@ -5723,13 +5723,14 @@ class FerryxRustLibApiImpl extends FerryxRustLibApiImplPlatform
   SideInfoView dco_decode_side_info_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return SideInfoView(
       size: dco_decode_i_64(arr[0]),
       modifiedMs: dco_decode_opt_box_autoadd_i_64(arr[1]),
       isDir: dco_decode_bool(arr[2]),
       isSymlink: dco_decode_bool(arr[3]),
+      directoryIdentity: dco_decode_opt_String(arr[4]),
     );
   }
 
@@ -8248,11 +8249,13 @@ class FerryxRustLibApiImpl extends FerryxRustLibApiImplPlatform
     var var_modifiedMs = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_isDir = sse_decode_bool(deserializer);
     var var_isSymlink = sse_decode_bool(deserializer);
+    var var_directoryIdentity = sse_decode_opt_String(deserializer);
     return SideInfoView(
       size: var_size,
       modifiedMs: var_modifiedMs,
       isDir: var_isDir,
       isSymlink: var_isSymlink,
+      directoryIdentity: var_directoryIdentity,
     );
   }
 
@@ -10539,6 +10542,7 @@ class FerryxRustLibApiImpl extends FerryxRustLibApiImplPlatform
     sse_encode_opt_box_autoadd_i_64(self.modifiedMs, serializer);
     sse_encode_bool(self.isDir, serializer);
     sse_encode_bool(self.isSymlink, serializer);
+    sse_encode_opt_String(self.directoryIdentity, serializer);
   }
 
   @protected

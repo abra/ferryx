@@ -5703,11 +5703,13 @@ impl SseDecode for crate::api::sync::SideInfoView {
         let mut var_modifiedMs = <Option<i64>>::sse_decode(deserializer);
         let mut var_isDir = <bool>::sse_decode(deserializer);
         let mut var_isSymlink = <bool>::sse_decode(deserializer);
+        let mut var_directoryIdentity = <Option<String>>::sse_decode(deserializer);
         return crate::api::sync::SideInfoView {
             size: var_size,
             modified_ms: var_modifiedMs,
             is_dir: var_isDir,
             is_symlink: var_isSymlink,
+            directory_identity: var_directoryIdentity,
         };
     }
 }
@@ -7773,6 +7775,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::sync::SideInfoView {
             self.modified_ms.into_into_dart().into_dart(),
             self.is_dir.into_into_dart().into_dart(),
             self.is_symlink.into_into_dart().into_dart(),
+            self.directory_identity.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -9870,6 +9873,7 @@ impl SseEncode for crate::api::sync::SideInfoView {
         <Option<i64>>::sse_encode(self.modified_ms, serializer);
         <bool>::sse_encode(self.is_dir, serializer);
         <bool>::sse_encode(self.is_symlink, serializer);
+        <Option<String>>::sse_encode(self.directory_identity, serializer);
     }
 }
 

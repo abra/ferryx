@@ -17,7 +17,7 @@ import 'package:viewer_feature/src/window_search.dart';
 class FakeSource implements ViewerSource {
   FakeSource(this.bytes, {this.fail = false, this.name = 'file.txt'});
 
-  final Uint8List bytes;
+  Uint8List bytes;
   final bool fail;
   final String name;
   int reads = 0;
@@ -490,6 +490,39 @@ void main() {
         expect(cubit.state.window.lines, ['book contents']);
       },
     );
+
+    test(
+      'returning from Preview reloads the same window after an edit',
+      () async {
+        final source = FakeSource(text('one two'), name: 'file.md');
+        final cubit = ViewerCubit(source: source, wrap: false, windowSize: 4);
+        addTearDown(cubit.close);
+        await cubit.load(offset: 4);
+        expect(cubit.state.window.lines, ['two']);
+        source.bytes = text('one ten');
+        cubit.setMode(ViewerMode.preview);
+        await cubit.stream.firstWhere((s) => !s.loading);
+        expect(cubit.state.markdown, 'one ten');
+        cubit.setMode(ViewerMode.text);
+        await cubit.stream.firstWhere((s) => !s.loading);
+        expect(cubit.state.offset, 4);
+        expect(cubit.state.window.lines, ['ten']);
+        cubit.setMode(ViewerMode.hex);
+        expect(cubit.state.bytes, text('ten'));
+        expect(source.reads, 3);
+      },
+    );
+
+    test('refresh recovers when a file shrinks past the window', () async {
+      final source = FakeSource(text('one two'));
+      final cubit = ViewerCubit(source: source, wrap: false, windowSize: 4);
+      addTearDown(cubit.close);
+      await cubit.load(offset: 4);
+      source.bytes = text('one');
+      await cubit.refresh();
+      expect(cubit.state.offset, 0);
+      expect(cubit.state.window.lines, ['one']);
+    });
 
     test('refreshing Preview invalidates the cached text window', () async {
       final source = FakeSource(text('book contents'), name: 'book.epub');

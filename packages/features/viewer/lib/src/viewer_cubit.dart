@@ -38,7 +38,6 @@ class ViewerCubit extends Cubit<ViewerState> {
   final SourceHighlighter highlighter;
   final TextWindowDecoder windowDecoder;
   int _reads = 0;
-  bool _hasWindow = false;
   final WindowSearcher _findWorker;
   Timer? _findTimer;
   int _findRevision = 0;
@@ -93,14 +92,15 @@ class ViewerCubit extends Cubit<ViewerState> {
         );
         return;
       }
-      final start = math.max(0, math.min(offset, size));
+      final start = offset >= size
+          ? math.max(0, size - windowSize)
+          : math.max(0, offset);
       final bytes = size == 0
           ? Uint8List(0)
           : await source.read(start, math.min(windowSize, size - start));
       if (read != _reads || isClosed) return;
       final window = await windowDecoder(bytes);
       if (read != _reads || isClosed) return;
-      _hasWindow = true;
       _updateMatches(
         state.copyWith(
           size: size,
@@ -174,10 +174,7 @@ class ViewerCubit extends Cubit<ViewerState> {
   }
 
   /// Reads the shown window again (⌘R, or the file changed).
-  Future<void> refresh() {
-    _hasWindow = false;
-    return load(offset: state.offset, scroll: ViewerScroll.top);
-  }
+  Future<void> refresh() => load(offset: state.offset);
 
   Future<void> loadNext() async {
     if (!state.hasNext) return;
@@ -210,16 +207,22 @@ class ViewerCubit extends Cubit<ViewerState> {
   void setMode(ViewerMode mode) {
     if (mode == state.mode) return;
     ++_reads;
+    // Only Text and Hex can share a completed read.
+    final reload =
+        mode == ViewerMode.preview ||
+        state.mode == ViewerMode.preview ||
+        state.loading ||
+        state.error != null;
     _updateMatches(
       state.copyWith(
         mode: mode,
-        loading: false,
+        loading: reload,
         clearError: true,
         findShown: mode == ViewerMode.preview ? false : state.findShown,
       ),
     );
-    if (mode == ViewerMode.preview || !_hasWindow) {
-      unawaited(load());
+    if (reload) {
+      unawaited(load(offset: state.offset));
     } else if (mode == ViewerMode.text && state.syntax.isEmpty) {
       unawaited(_highlight(_reads));
     }

@@ -286,11 +286,7 @@ pub fn save_checksum_file(path: String, lines: Vec<ChecksumLineView>, overwrite:
     let mut file = std::fs::File::create(&path).map_err(|e| ferryx_vfs::VfsError::io(&e, &path))?;
     file.write_all(text.as_bytes()).map_err(|e| ferryx_vfs::VfsError::io(&e, &path))?;
     drop(file);
-    let change = if existed {
-        Change::Overwritten { path: path.clone() }
-    } else {
-        Change::Created { path: path.clone(), fingerprint: ferryx_ops::journal::Fingerprint::of(&path) }
-    };
+    let change = if existed { Change::Overwritten { path: path.clone() } } else { Change::created(&path) };
     tasks::record(StepKind::CreateFile, std::slice::from_ref(&path), vec![change]);
     Ok(())
 }

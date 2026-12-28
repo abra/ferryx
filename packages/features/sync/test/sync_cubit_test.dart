@@ -210,6 +210,12 @@ void main() {
     verify(() => service.cancel(7)).called(1);
     expect(sync.state.phase, SyncPhase.compared);
     expect(sync.state.rowCount, 1);
+    expect(sync.state.canSynchronize, isFalse);
+    expect(
+      await sync.synchronize(preserveAttributes: true, verify: false),
+      isNull,
+    );
+    verifyNever(() => service.synchronize(any()));
     await sync.compare(left: '/l', right: '/r');
     await sync.close();
     verify(() => service.cancel(7)).called(1);
@@ -279,6 +285,140 @@ void main() {
       await sync.close();
     },
   );
+
+  test(
+    'changing scan options clears actions and row selection indexes',
+    () async {
+      final sync = cubit();
+      for (final next in const [
+        CompareOptions(recursive: false),
+        CompareOptions(recursive: false, byContent: true),
+        CompareOptions(recursive: false, byContent: true, fatTime: true),
+        CompareOptions(
+          recursive: false,
+          byContent: true,
+          fatTime: true,
+          includeHidden: true,
+        ),
+      ]) {
+        await sync.compare(left: '/l', right: '/r');
+        updates.add(
+          CompareUpdate(
+            taskId: 7,
+            rows: [row('a', CompareState.leftOnly)],
+            done: true,
+          ),
+        );
+        await flush();
+        expect(sync.state.canSynchronize, isTrue);
+        sync.setOptions(next);
+        expect(sync.state.rowCount, 0);
+        expect(sync.state.visible, isEmpty);
+        expect(sync.state.groups, isEmpty);
+        expect(sync.state.summary.isEmpty, isTrue);
+        expect(sync.state.request, isNull);
+        expect(sync.state.options, next);
+        expect(sync.state.canSynchronize, isFalse);
+      }
+      await sync.close();
+    },
+  );
+
+  test('an invalid comparison cannot reuse earlier results', () async {
+    final sync = cubit();
+    await sync.compare(left: '/l', right: '/r');
+    updates.add(
+      CompareUpdate(
+        taskId: 7,
+        rows: [row('a', CompareState.leftOnly)],
+        done: true,
+      ),
+    );
+    await flush();
+    await sync.compare(left: '/l', right: '/l');
+    expect(sync.state.problem, SyncProblem.sameFolder);
+    expect(sync.state.rowCount, 0);
+    expect(
+      await sync.synchronize(preserveAttributes: true, verify: false),
+      isNull,
+    );
+    verifyNever(() => service.synchronize(any()));
+    await sync.close();
+  });
+
+  test(
+    'edited inputs reject a late start reply and its buffered rows',
+    () async {
+      final reply = Completer<int>();
+      when(() => service.compare(any())).thenAnswer((_) => reply.future);
+      final sync = cubit();
+      final pending = sync.compare(left: '/l', right: '/r');
+      updates.add(
+        CompareUpdate(
+          taskId: 7,
+          rows: [row('a', CompareState.leftOnly)],
+          done: true,
+        ),
+      );
+      await flush();
+      sync.invalidate();
+      reply.complete(7);
+      await pending;
+      verify(() => service.cancel(7)).called(1);
+      expect(sync.state.phase, SyncPhase.idle);
+      expect(sync.state.rowCount, 0);
+      expect(sync.state.canSynchronize, isFalse);
+      await sync.close();
+    },
+  );
+
+  test('unreadable branches block plans with deletions, including after direction changes', () async {
+    final sync = cubit();
+    await sync.compare(left: '/l', right: '/r');
+    updates.add(
+      CompareUpdate(
+        taskId: 7,
+        rows: [row('a', CompareState.leftOnly)],
+        errors: const [CompareError(path: '/r/locked', message: 'denied')],
+      ),
+    );
+    updates.add(const CompareUpdate(taskId: 7, done: true));
+    await flush();
+    expect(sync.state.canSynchronize, isTrue);
+    sync.setOptions(
+      sync.state.options.copyWith(
+        direction: SyncDirection.rightToLeft,
+        deleteMissing: true,
+      ),
+    );
+    expect(sync.state.summary.toDelete, 1);
+    expect(sync.state.canSynchronize, isFalse);
+    expect(
+      await sync.synchronize(preserveAttributes: true, verify: false),
+      isNull,
+    );
+    verifyNever(() => service.synchronize(any()));
+    await sync.close();
+  });
+
+  test('failed comparison with partial rows cannot be synchronized', () async {
+    final sync = cubit();
+    await sync.compare(left: '/l', right: '/r');
+    updates.add(
+      CompareUpdate(taskId: 7, rows: [row('a', CompareState.leftOnly)]),
+    );
+    await flush();
+    expect(sync.state.canSynchronize, isFalse);
+    updates.add(const CompareUpdate(taskId: 7, done: true, error: 'failed'));
+    await flush();
+    expect(sync.state.canSynchronize, isFalse);
+    expect(
+      await sync.synchronize(preserveAttributes: true, verify: false),
+      isNull,
+    );
+    verifyNever(() => service.synchronize(any()));
+    await sync.close();
+  });
 
   test('a compare start failure ends the running state', () async {
     when(() => service.compare(any())).thenThrow(

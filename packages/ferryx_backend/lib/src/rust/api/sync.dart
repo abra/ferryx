@@ -255,17 +255,23 @@ class SideInfoView {
   final PlatformInt64? modifiedMs;
   final bool isDir;
   final bool isSymlink;
+  final String? directoryIdentity;
 
   const SideInfoView({
     required this.size,
     this.modifiedMs,
     required this.isDir,
     required this.isSymlink,
+    this.directoryIdentity,
   });
 
   @override
   int get hashCode =>
-      size.hashCode ^ modifiedMs.hashCode ^ isDir.hashCode ^ isSymlink.hashCode;
+      size.hashCode ^
+      modifiedMs.hashCode ^
+      isDir.hashCode ^
+      isSymlink.hashCode ^
+      directoryIdentity.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -275,7 +281,8 @@ class SideInfoView {
           size == other.size &&
           modifiedMs == other.modifiedMs &&
           isDir == other.isDir &&
-          isSymlink == other.isSymlink;
+          isSymlink == other.isSymlink &&
+          directoryIdentity == other.directoryIdentity;
 }
 
 enum SyncActionView {

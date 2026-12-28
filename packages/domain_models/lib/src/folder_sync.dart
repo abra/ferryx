@@ -56,6 +56,7 @@ class SideInfo extends Equatable {
     this.modifiedMs,
     this.isDir = false,
     this.isSymlink = false,
+    this.directoryIdentity,
   });
 
   final int size;
@@ -66,12 +67,21 @@ class SideInfo extends Equatable {
   final bool isDir;
   final bool isSymlink;
 
+  /// Opaque identity for rechecking a directory at synchronization time.
+  final String? directoryIdentity;
+
   DateTime? get modified => modifiedMs == null
       ? null
       : DateTime.fromMillisecondsSinceEpoch(modifiedMs!, isUtc: true).toLocal();
 
   @override
-  List<Object?> get props => [size, modifiedMs, isDir, isSymlink];
+  List<Object?> get props => [
+    size,
+    modifiedMs,
+    isDir,
+    isSymlink,
+    directoryIdentity,
+  ];
 }
 
 enum CompareState {

@@ -85,6 +85,14 @@ class PanelTabState extends Equatable {
   /// The row being renamed in place.
   final int? renaming;
 
+  ({String tabId, String key, String path})? get renameTarget {
+    final index = renaming;
+    if (index == null) return null;
+    final row = rows.elementAtOrNull(index);
+    if (row == null || row.isParent) return null;
+    return (tabId: id, key: row.key, path: row.path);
+  }
+
   /// While Shift is held with the arrows: whether the run selects or
   /// deselects, decided by the first row it touched.
   final bool? rangeSelecting;

@@ -35,7 +35,7 @@ class RowsBrief extends StatefulWidget {
   final bool active;
   final RowCallbacks callbacks;
   final ValueChanged<PanelGeometry> onGeometry;
-  final RenameSpec rename;
+  final InlineRename? rename;
 
   /// The header's tap: the sort field flips its direction.
   final ValueChanged<SortField> onSort;
@@ -243,8 +243,8 @@ class _RowsBriefState extends State<RowsBrief> {
       widget.layout,
       widget.callbacks,
       widget.cursorKey,
-      widget.rename.caret,
-      widget.rename.shortcutMap,
+      widget.rename?.caret,
+      widget.rename?.shortcutMap,
     ),
     child: _viewport,
   );
@@ -377,7 +377,7 @@ class _BriefColumn extends StatelessWidget {
   final int count;
   final double height;
   final RowCallbacks callbacks;
-  final RenameSpec rename;
+  final InlineRename? rename;
   final GlobalKey? cursorKey;
   final bool last;
 
@@ -439,7 +439,7 @@ class _BriefCell extends StatelessWidget {
   final Location location;
   final RowLook look;
   final bool renaming;
-  final RenameSpec rename;
+  final InlineRename? rename;
   final double height;
   final RowCallbacks callbacks;
   final GlobalKey? cursorKey;
@@ -496,15 +496,7 @@ class _BriefCell extends StatelessWidget {
                       child: RowName(
                         entry: entry,
                         look: look,
-                        field: renaming
-                            ? InlineRename(
-                                name: entry.name,
-                                caret: rename.caret,
-                                shortcutMap: rename.shortcutMap,
-                                onCommit: callbacks.onRenameCommit,
-                                onCancel: callbacks.onRenameCancel,
-                              )
-                            : null,
+                        field: renaming ? rename : null,
                       ),
                     ),
                     const SizedBox(width: AppSpacing.xs),

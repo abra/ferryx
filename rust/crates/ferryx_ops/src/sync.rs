@@ -11,7 +11,7 @@
 //! comparison saw. [`compare_pairs`] compares files byte for byte for the
 //! panels' Compare Folders.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -26,6 +26,7 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::checksum::name_filter;
 use crate::copy;
+use crate::identity::FileIdentity;
 use crate::journal::Change;
 use crate::runner::OpContext;
 use crate::types::*;
@@ -55,12 +56,14 @@ pub struct CompareRequest {
 }
 
 /// One side of a row, as the comparison saw it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SideInfo {
     pub size: u64,
     pub modified_ms: Option<i64>,
     pub is_dir: bool,
     pub is_symlink: bool,
+    /// Carries the identity of a compared folder through the delayed plan.
+    pub directory_identity: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -179,131 +182,111 @@ impl TreeWalk<'_> {
         (self.on_row)(row);
     }
 
-    fn read(&mut self, dir: &Path) -> Vec<Item> {
-        let read = match fs::read_dir(dir) {
-            Ok(read) => read,
-            Err(e) => {
-                (self.on_error)(dir.to_string_lossy().into_owned(), VfsError::io(&e, dir).message);
-                return Vec::new();
-            }
-        };
+    /// A missing side is empty. An incomplete listing cannot establish
+    /// absence for *any* name on the other side of the pair.
+    fn read(&mut self, dir: Option<&Path>) -> Option<(Vec<Item>, bool)> {
+        let Some(dir) = dir else { return Some((Vec::new(), true)) };
+        let read = fs::read_dir(dir).map_err(|e| self.read_error(dir, &e)).ok()?;
         let mut items = Vec::new();
-        for entry in read.filter_map(Result::ok) {
+        let mut empty = true;
+        for entry in read {
+            if self.cancelled() {
+                return None;
+            }
+            // Hidden and filtered files also make a folder nonempty.
+            empty = false;
+            let entry = entry.map_err(|e| self.read_error(dir, &e)).ok()?;
             let Ok(name) = entry.file_name().into_string() else {
                 (self.on_error)(entry.path().display().to_string(), "the name is not valid Unicode".into());
-                continue;
+                return None;
             };
             if !self.request.include_hidden && name.starts_with('.') {
                 continue;
             }
-            let Ok(meta) = entry.path().symlink_metadata() else { continue };
-            let is_dir = meta.is_dir();
-            if !is_dir {
-                if let Some(filter) = &self.filter {
-                    if !filter.matches(&name) {
-                        continue;
-                    }
-                }
+            let path = entry.path();
+            let meta = path.symlink_metadata().map_err(|e| self.read_error(&path, &e)).ok()?;
+            if !meta.is_dir() && self.filter.as_ref().is_some_and(|filter| !filter.matches(&name)) {
+                continue;
             }
-            items.push(Item {
-                name,
-                side: SideInfo {
-                    size: if is_dir { 0 } else { meta.len() },
-                    modified_ms: meta.modified().ok().and_then(ferryx_vfs::native::system_time_ms),
-                    is_dir,
-                    is_symlink: meta.file_type().is_symlink(),
-                },
-            });
+            items.push(Item { name, side: side_of(&path, &meta) });
         }
-        items
+        Some((items, empty))
     }
 
-    /// Compares the folder at `left_rel` / `right_rel`; either side may be
-    /// missing. Answers how many rows it gave.
-    fn folder(&mut self, left: Option<&Path>, right: Option<&Path>, left_rel: &str, right_rel: &str) -> u64 {
+    fn read_error(&mut self, path: &Path, e: &std::io::Error) {
+        (self.on_error)(path.to_string_lossy().into_owned(), VfsError::io(e, path).message);
+    }
+
+    /// Compares a folder pair. Only a confirmed empty folder can have a
+    /// recursive row of its own, so an unreadable branch answers false.
+    fn folder(&mut self, left: Option<&Path>, right: Option<&Path>, left_rel: &str, right_rel: &str) -> bool {
         if self.cancelled() {
-            return 0;
+            return false;
         }
         self.progress.folders += 1;
         self.progress.current = Some(if left.is_some() { left_rel } else { right_rel }.to_string());
         self.report(false);
-        let rows_before = self.rows;
-        let left_items = left.map(|d| self.read(d)).unwrap_or_default();
-        let right_items = right.map(|d| self.read(d)).unwrap_or_default();
+        let Some((left_items, left_empty)) = self.read(left) else { return false };
+        let Some((right_items, right_empty)) = self.read(right) else { return false };
         let pairs = pair(left_items, right_items, self.request.case_sensitive);
         let mut folders = Vec::new();
         for (l, r) in pairs {
             if self.cancelled() {
-                return self.rows - rows_before;
+                return false;
             }
-            let name_l = l.as_ref().or(r.as_ref()).map(|i| i.name.clone()).unwrap_or_default();
-            let name_r = r.as_ref().or(l.as_ref()).map(|i| i.name.clone()).unwrap_or_default();
-            let rel_l = join_rel(left_rel, &name_l);
-            let rel_r = join_rel(right_rel, &name_r);
-            let (ls, rs) = (l.as_ref().map(|i| i.side), r.as_ref().map(|i| i.side));
-            let both_dirs = ls.is_some_and(|s| s.is_dir) && rs.is_some_and(|s| s.is_dir);
-            let one_dir = (ls.is_some_and(|s| s.is_dir) && rs.is_none())
-                || (rs.is_some_and(|s| s.is_dir) && ls.is_none());
-            if both_dirs || (one_dir && self.request.recursive) {
+            let name_l = l.as_ref().or(r.as_ref()).map(|i| i.name.as_str()).unwrap_or_default();
+            let name_r = r.as_ref().or(l.as_ref()).map(|i| i.name.as_str()).unwrap_or_default();
+            let rel_l = join_rel(left_rel, name_l);
+            let rel_r = join_rel(right_rel, name_r);
+            let (ls, rs) = (l.map(|i| i.side), r.map(|i| i.side));
+            let left_dir = ls.as_ref().is_some_and(|s| s.is_dir);
+            let right_dir = rs.as_ref().is_some_and(|s| s.is_dir);
+            let one_dir = (left_dir && rs.is_none()) || (right_dir && ls.is_none());
+            if (left_dir && right_dir) || (one_dir && self.request.recursive) {
                 if self.request.recursive {
-                    folders.push((
-                        ls.is_some(),
-                        rs.is_some(),
-                        rel_l,
-                        rel_r,
-                        ls.or(rs).unwrap_or(SideInfo {
-                            size: 0,
-                            modified_ms: None,
-                            is_dir: true,
-                            is_symlink: false,
-                        }),
-                    ));
+                    folders.push((ls, rs, rel_l, rel_r));
                 }
                 continue;
             }
             self.progress.files += 1;
-            let state = match (ls, rs) {
+            let state = match (&ls, &rs) {
                 (Some(_), None) => RowState::LeftOnly,
                 (None, Some(_)) => RowState::RightOnly,
-                (Some(a), Some(b)) => self.decide(&rel_l, &rel_r, &a, &b),
+                (Some(a), Some(b)) => {
+                    let Some(state) = self.decide(&rel_l, &rel_r, a, b) else { continue };
+                    state
+                }
                 (None, None) => continue,
             };
-            let is_dir = ls.or(rs).is_some_and(|s| s.is_dir);
+            let is_dir = ls.as_ref().or(rs.as_ref()).is_some_and(|s| s.is_dir);
             self.emit(CompareRow { left_rel: rel_l, right_rel: rel_r, is_dir, left: ls, right: rs, state });
             self.report(false);
         }
-        for (on_left, on_right, rel_l, rel_r, side) in folders {
+        for (ls, rs, rel_l, rel_r) in folders {
             if self.cancelled() {
-                break;
+                return false;
             }
+            let (on_left, on_right) = (ls.is_some(), rs.is_some());
             let left_dir = on_left.then(|| self.request.left.join(&rel_l));
             let right_dir = on_right.then(|| self.request.right.join(&rel_r));
-            let given = self.folder(left_dir.as_deref(), right_dir.as_deref(), &rel_l, &rel_r);
-            // A folder on one side with nothing to show inside is a row of
-            // its own, so it can be made or removed.
-            if given == 0 && on_left != on_right && !self.cancelled() {
-                let empty = left_dir
-                    .as_deref()
-                    .or(right_dir.as_deref())
-                    .is_some_and(|d| fs::read_dir(d).map(|mut r| r.next().is_none()).unwrap_or(false));
-                if empty {
-                    self.emit(CompareRow {
-                        left_rel: rel_l,
-                        right_rel: rel_r,
-                        is_dir: true,
-                        left: on_left.then_some(side),
-                        right: on_right.then_some(side),
-                        state: if on_left { RowState::LeftOnly } else { RowState::RightOnly },
-                    });
-                }
+            let empty = self.folder(left_dir.as_deref(), right_dir.as_deref(), &rel_l, &rel_r);
+            if empty && on_left != on_right && !self.cancelled() {
+                self.emit(CompareRow {
+                    left_rel: rel_l,
+                    right_rel: rel_r,
+                    is_dir: true,
+                    left: ls,
+                    right: rs,
+                    state: if on_left { RowState::LeftOnly } else { RowState::RightOnly },
+                });
             }
         }
-        self.rows - rows_before
+        left_empty && right_empty
     }
 
-    fn decide(&mut self, rel_l: &str, rel_r: &str, a: &SideInfo, b: &SideInfo) -> RowState {
+    fn decide(&mut self, rel_l: &str, rel_r: &str, a: &SideInfo, b: &SideInfo) -> Option<RowState> {
         if a.is_dir != b.is_dir || a.is_symlink != b.is_symlink {
-            return RowState::Conflict;
+            return Some(RowState::Conflict);
         }
         let tolerance = self.request.time_tolerance_ms as i64;
         let newer = match (a.modified_ms, b.modified_ms) {
@@ -319,25 +302,19 @@ impl TreeWalk<'_> {
         if self.request.compare_content && a.size == b.size {
             let left = self.request.left.join(rel_l);
             let right = self.request.right.join(rel_r);
-            match self.same_contents(&left, &right, a.is_symlink) {
-                Some(true) => RowState::Equal,
-                Some(false) => match newer {
-                    None => RowState::Different,
-                    _ => by_time(true),
-                },
-                // Cancelled.
-                None => by_time(false),
-            }
+            let equal = self.same_contents(&left, &right, a.is_symlink)?;
+            Some(if equal { RowState::Equal } else { by_time(true) })
         } else {
-            by_time(a.size != b.size)
+            Some(by_time(a.size != b.size))
         }
     }
 
-    /// Whether two files hold the same bytes (links: the same target);
-    /// `None` when cancelled. A file that cannot be read differs.
+    /// No action can be inferred when a comparison fails or is cancelled.
     fn same_contents(&mut self, a: &Path, b: &Path, links: bool) -> Option<bool> {
         if links {
-            return Some(fs::read_link(a).ok() == fs::read_link(b).ok());
+            let left = fs::read_link(a).map_err(|e| self.read_error(a, &e)).ok()?;
+            let right = fs::read_link(b).map_err(|e| self.read_error(b, &e)).ok()?;
+            return Some(left == right);
         }
         let cancel = self.cancel;
         let (ba, bb) = (&mut self.buffers.0, &mut self.buffers.1);
@@ -347,8 +324,8 @@ impl TreeWalk<'_> {
         match result {
             Ok(equal) => equal,
             Err(e) => {
-                (self.on_error)(e.path.clone().unwrap_or_default(), e.message);
-                Some(false)
+                (self.on_error)(e.path.unwrap_or_default(), e.message);
+                None
             }
         }
     }
@@ -514,50 +491,52 @@ pub struct SyncPlan {
 
 /// The paths of an item: (source, target, what the source was, what the
 /// target was).
-fn ends(plan: &SyncPlan, item: &SyncItem) -> (PathBuf, PathBuf, Option<SideInfo>, Option<SideInfo>) {
+fn ends<'a>(
+    plan: &SyncPlan,
+    item: &'a SyncItem,
+) -> (PathBuf, PathBuf, Option<&'a SideInfo>, Option<&'a SideInfo>) {
     let left = plan.left.join(&item.left_rel);
     let right = plan.right.join(&item.right_rel);
     match item.action {
-        SyncAction::CopyToRight | SyncAction::DeleteLeft => (left, right, item.left, item.right),
-        SyncAction::CopyToLeft | SyncAction::DeleteRight => (right, left, item.right, item.left),
+        SyncAction::CopyToRight | SyncAction::DeleteLeft => {
+            (left, right, item.left.as_ref(), item.right.as_ref())
+        }
+        SyncAction::CopyToLeft | SyncAction::DeleteRight => {
+            (right, left, item.right.as_ref(), item.left.as_ref())
+        }
     }
 }
 
-/// What is at `path` now, as a [`SideInfo`].
-fn side_now(path: &Path) -> Option<SideInfo> {
-    fs::symlink_metadata(path).ok().as_ref().map(side_of)
+fn directory_id(_path: &Path, meta: &fs::Metadata) -> Option<FileIdentity> {
+    if !meta.is_dir() {
+        return None;
+    }
+    #[cfg(unix)]
+    return Some(FileIdentity::from_metadata(meta));
+    #[cfg(not(unix))]
+    FileIdentity::of(_path).ok()
 }
 
-fn side_of(meta: &fs::Metadata) -> SideInfo {
+fn side_of(path: &Path, meta: &fs::Metadata) -> SideInfo {
     SideInfo {
         size: if meta.is_dir() { 0 } else { meta.len() },
         modified_ms: meta.modified().ok().and_then(ferryx_vfs::native::system_time_ms),
         is_dir: meta.is_dir(),
         is_symlink: meta.file_type().is_symlink(),
+        directory_identity: directory_id(path, meta).map(FileIdentity::token),
     }
 }
 
-/// Whether `now` is still what the comparison saw (a folder's time and
-/// size do not count).
-fn unchanged(seen: Option<SideInfo>, now: Option<SideInfo>) -> bool {
-    match (seen, now) {
-        (None, None) => true,
-        (Some(a), Some(b)) if a.is_dir && b.is_dir => true,
-        (Some(a), Some(b)) => {
-            a.size == b.size
-                && a.modified_ms == b.modified_ms
-                && a.is_dir == b.is_dir
-                && a.is_symlink == b.is_symlink
-        }
-        _ => false,
-    }
+/// Matching timestamps alone cannot identify a replaced folder.
+fn unchanged(seen: Option<&SideInfo>, now: &SideInfo) -> bool {
+    seen == Some(now) && (!now.is_dir || now.directory_identity.is_some())
 }
 
 fn changed_error(path: &Path) -> VfsError {
     VfsError::new(VfsErrorKind::Io, Some(path), format!("{} changed after the comparison", path.display()))
 }
 
-fn conflict_side(path: &Path, side: Option<SideInfo>) -> ConflictSide {
+fn conflict_side(path: &Path, side: Option<&SideInfo>) -> ConflictSide {
     ConflictSide {
         path: path.to_string_lossy().into_owned(),
         size: side.filter(|s| !s.is_dir).map(|s| s.size),
@@ -569,93 +548,125 @@ fn conflict_side(path: &Path, side: Option<SideInfo>) -> ConflictSide {
 /// Carries out `plan`: the copies (either way), then the deletions, which
 /// go to the trash.
 pub fn run_sync(ctx: &OpContext, plan: &SyncPlan) -> Result<(), Abort> {
-    let copies: Vec<&SyncItem> = plan
+    let bytes = plan
         .items
         .iter()
-        .filter(|i| matches!(i.action, SyncAction::CopyToRight | SyncAction::CopyToLeft))
-        .collect();
-    let deletions: Vec<&SyncItem> = plan
-        .items
-        .iter()
-        .filter(|i| matches!(i.action, SyncAction::DeleteLeft | SyncAction::DeleteRight))
-        .collect();
-    let bytes: u64 =
-        copies.iter().map(|i| ends(plan, i).2.filter(|s| !s.is_dir).map(|s| s.size).unwrap_or(0)).sum();
+        .filter_map(|item| match item.action {
+            SyncAction::CopyToRight => item.left.as_ref(),
+            SyncAction::CopyToLeft => item.right.as_ref(),
+            SyncAction::DeleteLeft | SyncAction::DeleteRight => None,
+        })
+        .filter(|side| !side.is_dir)
+        .map(|side| side.size)
+        .sum();
     ctx.set_totals(bytes, plan.items.len() as u64);
     let options = OpOptions {
         preserve_attributes: plan.preserve_attributes,
         verify: plan.verify,
         ..Default::default()
     };
-    for item in copies {
+    let mut deletions = Vec::new();
+    for item in &plan.items {
         ctx.check()?;
-        copy_one(ctx, plan, item, &options)?;
+        match item.action {
+            SyncAction::CopyToRight | SyncAction::CopyToLeft => copy_one(ctx, plan, item, &options)?,
+            SyncAction::DeleteLeft | SyncAction::DeleteRight => deletions.push(item),
+        }
     }
     delete_all(ctx, plan, &deletions)
 }
 
 fn copy_one(ctx: &OpContext, plan: &SyncPlan, item: &SyncItem, options: &OpOptions) -> Result<(), Abort> {
     let (source, target, seen_source, seen_target) = ends(plan, item);
-    copy::check_destination(ctx, &source, &target)?;
     ctx.set_current(&source);
-    let source_meta = fs::symlink_metadata(&source).ok();
-    if !unchanged(seen_source, source_meta.as_ref().map(side_of)) {
-        ctx.ask_error(&source, &changed_error(&source))?;
-        ctx.item_done();
-        return Ok(());
-    }
-    if let Ok(target_meta) = fs::symlink_metadata(&target) {
-        let now_target = Some(side_of(&target_meta));
-        let target_is_dir = target_meta.is_dir();
-        let existing = copy::ExistingTarget::new(&target, target_meta);
-        let planned = seen_target.is_some() && unchanged(seen_target, now_target);
-        let overwrite = if planned {
-            // The user saw it and chose to replace it.
-            true
-        } else {
-            let answer = ctx.ask_conflict(
-                conflict_side(&source, seen_source),
-                conflict_side(&target, now_target),
-                vec![Answer::Overwrite, Answer::OverwriteAll, Answer::Skip, Answer::SkipAll, Answer::Abort],
-            )?;
-            match answer {
-                Answer::Overwrite | Answer::OverwriteAll => true,
-                Answer::Abort => return Err(Abort::Stopped),
-                _ => false,
+    loop {
+        ctx.check()?;
+        copy::check_destination(ctx, &source, &target)?;
+        let source_meta = match source.symlink_metadata() {
+            Ok(meta) if unchanged(seen_source, &side_of(&source, &meta)) => meta,
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                if ctx.ask_error(&source, &VfsError::io(&e, &source))? {
+                    continue;
+                }
+                break;
+            }
+            _ => {
+                ctx.ask_skip(&source, &changed_error(&source))?;
+                break;
             }
         };
-        if !overwrite {
-            ctx.add_bytes(seen_source.map(|s| s.size).unwrap_or(0));
-            ctx.item_done();
+        let target_meta = match target.symlink_metadata() {
+            Ok(meta) => Some(meta),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => {
+                if ctx.ask_error(&target, &VfsError::io(&e, &target))? {
+                    continue;
+                }
+                break;
+            }
+        };
+        if let Some(meta) = target_meta {
+            let now = side_of(&target, &meta);
+            let existing = copy::ExistingTarget::new(&target, meta);
+            // A changed or newly appeared target needs fresh approval.
+            if !unchanged(seen_target, &now) {
+                let answer = ctx.ask_conflict(
+                    conflict_side(&source, seen_source),
+                    conflict_side(&target, Some(&now)),
+                    vec![
+                        Answer::Overwrite,
+                        Answer::OverwriteAll,
+                        Answer::Skip,
+                        Answer::SkipAll,
+                        Answer::Abort,
+                    ],
+                )?;
+                match answer {
+                    Answer::Overwrite | Answer::OverwriteAll => {}
+                    Answer::Abort => return Err(Abort::Stopped),
+                    _ => {
+                        ctx.add_bytes(seen_source.map(|s| s.size).unwrap_or(0));
+                        break;
+                    }
+                }
+            }
+            if source_meta.is_dir() != now.is_dir {
+                copy::refuse_directory_replacement(ctx, &target)?;
+                break;
+            }
+            if !source_meta.is_dir() {
+                copy::copy_leaf(
+                    ctx,
+                    &source,
+                    target,
+                    &source_meta,
+                    options,
+                    Some(existing),
+                    copy::CopyMode::Copy,
+                )?;
+                return Ok(());
+            }
+            if plan.recursive {
+                // The folder already exists; its contents have their own rows.
+                break;
+            }
+        }
+        make_parents(ctx, &target);
+        if !source_meta.is_dir() || !plan.recursive {
+            copy::copy_item_to(ctx, &source, &target, options)?;
             return Ok(());
         }
-        if let Some(meta) = &source_meta {
-            if meta.is_dir() != target_is_dir {
-                copy::refuse_directory_replacement(ctx, &target)?;
-                ctx.item_done();
-                return Ok(());
-            }
-            if !meta.is_dir() {
-                copy::copy_leaf(ctx, &source, target, meta, options, Some(existing), copy::CopyMode::Copy)?;
-                return Ok(());
-            }
-        }
-    }
-    make_parents(ctx, &target);
-    if item.is_dir && plan.recursive {
-        // The folder alone: its contents are rows of their own.
-        if target.symlink_metadata().is_err() {
-            match fs::create_dir(&target) {
-                Ok(()) => ctx.record_created(&target),
-                Err(e) => {
-                    ctx.ask_error(&target, &VfsError::io(&e, &target))?;
+        match fs::create_dir(&target) {
+            Ok(()) => ctx.record_created(&target),
+            Err(e) => {
+                if ctx.ask_error(&target, &VfsError::io(&e, &target))? {
+                    continue;
                 }
             }
         }
-        ctx.item_done();
-        return Ok(());
+        break;
     }
-    copy::copy_item_to(ctx, &source, &target, options)?;
+    ctx.item_done();
     Ok(())
 }
 
@@ -673,63 +684,112 @@ fn make_parents(ctx: &OpContext, path: &Path) {
     }
 }
 
+fn missing(path: &Path) -> bool {
+    matches!(path.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
+fn empty_folder(path: &Path) -> bool {
+    fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_none())
+}
+
+/// Deletion requires a one-sided row that is still one-sided. A recursive
+/// folder row stands for the folder alone, including when filters are on.
+fn can_delete(path: &Path, other: &Path, seen: Option<&SideInfo>, recursive: bool) -> bool {
+    let Some(seen) = seen else { return false };
+    missing(other)
+        && path.symlink_metadata().is_ok_and(|meta| unchanged(Some(seen), &side_of(path, &meta)))
+        && (!recursive || !seen.is_dir || empty_folder(path))
+}
+
 /// Trashes the items to delete (each still as the comparison saw it),
 /// then the folders that emptied and are not on the other side.
 fn delete_all(ctx: &OpContext, plan: &SyncPlan, items: &[&SyncItem]) -> Result<(), Abort> {
-    let mut doomed: Vec<PathBuf> = Vec::new();
-    // Folders that may have emptied: (this side's folder, the other side's).
-    let mut parents: BTreeSet<(PathBuf, PathBuf)> = BTreeSet::new();
-    for item in items {
+    let mut parents = BTreeMap::new();
+    for batch in items.chunks(crate::delete::TRASH_BATCH) {
         ctx.check()?;
-        let (path, other, seen, _) = ends(plan, item);
-        if !unchanged(seen, side_now(&path)) {
-            ctx.ask_error(&path, &changed_error(&path))?;
-            ctx.item_done();
-            continue;
-        }
-        let (mut here, mut there) = (path.parent(), other.parent());
-        let root = if path.starts_with(&plan.left) { &plan.left } else { &plan.right };
-        while let (Some(h), Some(t)) = (here, there) {
-            if h == root.as_path() || !h.starts_with(root) {
-                break;
+        let (paths, checks): (Vec<_>, Vec<_>) = batch
+            .iter()
+            .map(|item| {
+                let (path, other, seen, opposite) = ends(plan, item);
+                (path, (other, seen, opposite))
+            })
+            .unzip();
+        let roots = |index: usize| {
+            if batch[index].action == SyncAction::DeleteLeft {
+                (&plan.left, &plan.right)
+            } else {
+                (&plan.right, &plan.left)
             }
-            parents.insert((h.to_path_buf(), t.to_path_buf()));
-            here = h.parent();
-            there = t.parent();
-        }
-        doomed.push(path);
-    }
-    trash_paths(ctx, &doomed)?;
-    // Deepest first, so a folder whose only content was an emptied folder
-    // goes too.
-    let mut emptied: Vec<(PathBuf, PathBuf)> = parents.into_iter().collect();
-    emptied.sort_by_key(|(h, _)| std::cmp::Reverse(h.components().count()));
-    for (here, there) in emptied {
-        let empty = fs::read_dir(&here).map(|mut r| r.next().is_none()).unwrap_or(false);
-        if empty && there.symlink_metadata().is_err() {
-            if let Some(Ok(receipt)) =
-                ferryx_vfs::trash::trash_items(std::slice::from_ref(&here)).into_iter().next()
-            {
-                ctx.record(Change::Trashed { receipt });
+        };
+        let ready = |index: usize, path: &Path| {
+            let (other, seen, opposite) = &checks[index];
+            let (_, other_root) = roots(index);
+            opposite.is_none() && other_root.is_dir() && can_delete(path, other, *seen, plan.recursive)
+        };
+        let mut remember_parents = |index: usize| {
+            let (root, other_root) = roots(index);
+            let here = paths[index].ancestors().skip(1);
+            let there = checks[index].0.ancestors().skip(1);
+            for (h, t) in here.zip(there) {
+                if h == root || !h.starts_with(root) {
+                    break;
+                }
+                parents.entry((h.to_path_buf(), t.to_path_buf())).or_insert_with(|| {
+                    let identity = h.symlink_metadata().ok().and_then(|meta| directory_id(h, &meta));
+                    (other_root, identity)
+                });
+            }
+        };
+        ctx.set_current(&paths[0]);
+        let results = ferryx_vfs::trash::trash_items_when(&paths, ready);
+        for (index, result) in results.iter().enumerate() {
+            if matches!(result, Some(Ok(_))) {
+                remember_parents(index);
             }
         }
-    }
-    Ok(())
-}
-
-fn trash_paths(ctx: &OpContext, paths: &[PathBuf]) -> Result<(), Abort> {
-    for batch in paths.chunks(64) {
-        ctx.check()?;
-        let results = ferryx_vfs::trash::trash_items(batch);
-        for (path, result) in batch.iter().zip(results) {
+        // Even an immediate Stop must leave every successful move undoable.
+        for (index, mut failure) in crate::delete::record_trashed(ctx, results) {
+            let path = &paths[index];
             ctx.set_current(path);
-            match result {
-                Ok(receipt) => ctx.record(Change::Trashed { receipt }),
-                Err(e) => {
-                    ctx.ask_error(path, &e)?;
+            loop {
+                let Some(error) = failure else {
+                    ctx.ask_skip(path, &changed_error(path))?;
+                    break;
+                };
+                if !ctx.ask_error(path, &error)? {
+                    break;
+                }
+                ctx.check()?;
+                let retry =
+                    ferryx_vfs::trash::trash_items_when(std::slice::from_ref(path), |_, p| ready(index, p));
+                match retry.into_iter().next().flatten() {
+                    Some(Ok(receipt)) => {
+                        ctx.record(Change::Trashed { receipt });
+                        remember_parents(index);
+                        break;
+                    }
+                    Some(Err(e)) => failure = Some(e),
+                    None => failure = None,
                 }
             }
             ctx.item_done();
+        }
+    }
+    // Deepest first, so a folder whose only content was an emptied folder
+    // goes too. Never clean up a replacement at the old parent's name.
+    let mut emptied: Vec<_> = parents.into_iter().collect();
+    emptied.sort_by_key(|((h, _), _)| std::cmp::Reverse(h.components().count()));
+    for ((here, there), (other_root, identity)) in emptied {
+        ctx.check()?;
+        let Some(expected) = identity else { continue };
+        let result = ferryx_vfs::trash::trash_items_when(std::slice::from_ref(&here), |_, path| {
+            other_root.is_dir()
+                && missing(&there)
+                && path.symlink_metadata().is_ok_and(|meta| directory_id(path, &meta) == Some(expected))
+                && empty_folder(path)
+        });
+        if let Some(Some(Ok(receipt))) = result.into_iter().next() {
+            ctx.record(Change::Trashed { receipt });
         }
     }
     Ok(())
@@ -953,8 +1013,8 @@ mod tests {
                         right_rel: r.right_rel.clone(),
                         is_dir: r.is_dir,
                         action,
-                        left: r.left,
-                        right: r.right,
+                        left: r.left.clone(),
+                        right: r.right.clone(),
                     })
                 })
                 .collect(),
@@ -990,6 +1050,7 @@ mod tests {
         assert_eq!(fs::read_to_string(t.right.join("only/deep/x.txt")).unwrap(), "x");
         assert_eq!(fs::read_to_string(t.left.join("right.txt")).unwrap(), "r");
         assert!(t.left.join("emptyright").is_dir());
+        assert_eq!(ctx.snapshot().bytes_total, 6);
         assert!(ctx.snapshot().errors.is_empty());
         let recorded = ctx.recorded();
         assert!(recorded.contains(&Change::Overwritten { path: t.right.join("newer.txt") }));
@@ -1002,6 +1063,113 @@ mod tests {
         assert!(again
             .iter()
             .all(|r| matches!(r.state, RowState::Equal | RowState::Different | RowState::Conflict)));
+    }
+
+    #[test]
+    fn an_unreadable_branch_does_not_make_rows_one_sided() {
+        let t = trees();
+        let branch = t.left.join("sub");
+        let mut found = Vec::new();
+        let mut errors = Vec::new();
+        compare(
+            &request(&t.left, &t.right),
+            &AtomicBool::new(false),
+            Duration::ZERO,
+            &mut |row| found.push(row),
+            &mut |progress| {
+                // The name was paired, but the folder disappears before read_dir.
+                if progress.current.as_deref() == Some("sub") && branch.exists() {
+                    fs::rename(&branch, t.left.join("moved")).unwrap();
+                }
+            },
+            &mut |path, _| errors.push(path),
+        )
+        .unwrap();
+        assert_eq!(errors, [branch.display().to_string()]);
+        assert!(!found.iter().any(|row| row.right_rel.starts_with("sub/")));
+        assert!(found.iter().any(|row| row.left_rel == "only/deep/x.txt"));
+    }
+
+    #[test]
+    fn a_recursive_folder_deletion_requires_the_same_empty_folder() {
+        let t = trees();
+        let folder = t.right.join("emptyright");
+        let other = t.left.join("emptyright");
+        set_time(&folder, 1000);
+        let found = rows(&request(&t.left, &t.right));
+        let row = found.iter().find(|row| row.right_rel == "emptyright").unwrap();
+        let seen = row.right.as_ref();
+        assert!(can_delete(&folder, &other, seen, true));
+
+        fs::write(folder.join(".hidden"), "new").unwrap();
+        set_time(&folder, 1000);
+        assert!(!can_delete(&folder, &other, seen, true));
+
+        fs::rename(&folder, t.right.join("moved")).unwrap();
+        fs::create_dir(&folder).unwrap();
+        set_time(&folder, 1000);
+        assert!(!can_delete(&folder, &other, seen, true));
+    }
+
+    #[test]
+    fn a_deletion_is_skipped_when_the_other_side_appears() {
+        let t = trees();
+        let found = rows(&request(&t.left, &t.right));
+        let plan = plan_of(&t, &found, |r| (r.right_rel == "right.txt").then_some(SyncAction::DeleteRight));
+        fs::write(t.left.join("right.txt"), "new").unwrap();
+        let ctx = detached();
+        run_sync(&ctx, &plan).unwrap();
+        assert_eq!(fs::read(t.right.join("right.txt")).unwrap(), b"r");
+        assert_eq!(ctx.snapshot().items_done, 1);
+        assert_eq!(ctx.snapshot().errors.len(), 1);
+        assert!(ctx.recorded().is_empty());
+
+        fs::rename(&t.left, t.left.with_file_name("moved")).unwrap();
+        let ctx = detached();
+        run_sync(&ctx, &plan).unwrap();
+        assert_eq!(fs::read(t.right.join("right.txt")).unwrap(), b"r");
+        assert_eq!(ctx.snapshot().items_done, 1);
+        assert_eq!(ctx.snapshot().errors.len(), 1);
+        assert!(ctx.recorded().is_empty());
+    }
+
+    #[test]
+    fn a_changed_source_requires_a_new_comparison_instead_of_retry() {
+        use crate::{runner::Journaling, Runner};
+        let t = trees();
+        let found = rows(&request(&t.left, &t.right));
+        let plan = plan_of(&t, &found, |r| (r.left_rel == "older.txt").then_some(SyncAction::CopyToLeft));
+        assert_eq!(plan.items.len(), 1);
+        fs::write(t.right.join("older.txt"), "changed source").unwrap();
+        let runner = Runner::new();
+        let (tx, rx) = std::sync::mpsc::channel();
+        runner.set_listener(std::sync::Arc::new(move |p| {
+            let _ = tx.send(p);
+        }));
+        let req = OpRequest {
+            kind: OpKind::Synchronize,
+            sources: vec![t.left.clone()],
+            archive: None,
+            destination: Some(t.right.clone()),
+            new_name: None,
+            options: OpOptions::default(),
+        };
+        let id = runner.start_job(req, Journaling::Off, Box::new(move |ctx| run_sync(ctx, &plan)));
+        let mut asked = false;
+        loop {
+            let progress = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            if let Some(question) = progress.question {
+                assert!(!question.answers.contains(&Answer::Retry));
+                runner.answer(id, question.id, Answer::Skip);
+                asked = true;
+            }
+            if progress.state.is_finished() {
+                assert!(asked);
+                assert_eq!(progress.state, OpState::DoneWithErrors);
+                assert_eq!(fs::read(t.left.join("older.txt")).unwrap(), b"a");
+                break;
+            }
+        }
     }
 
     #[test]
@@ -1118,7 +1286,13 @@ mod tests {
     fn names_pair_across_unicode_forms_in_natural_order() {
         let item = |name: &str| Item {
             name: name.to_string(),
-            side: SideInfo { size: 0, modified_ms: None, is_dir: false, is_symlink: false },
+            side: SideInfo {
+                size: 0,
+                modified_ms: None,
+                is_dir: false,
+                is_symlink: false,
+                directory_identity: None,
+            },
         };
         let left = vec![item("file10"), item("Caf\u{e9}.txt"), item("file2"), item("only left")];
         let right = vec![item("Cafe\u{301}.txt"), item("FILE2"), item("file10")];

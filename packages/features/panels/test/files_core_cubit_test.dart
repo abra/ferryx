@@ -295,16 +295,34 @@ void main() {
       expect(tab().flat!.refreshing, isTrue);
     });
 
+    test('a tab closed before the walk starts never opens it', () async {
+      await cubit.newTab();
+      final id = tab().id;
+      final toggled = cubit.toggleFlatView();
+      await cubit.closeTab();
+      await toggled;
+
+      verifyNever(() => files.openFlatListing(any(), any(), any()));
+      verify(() => files.closeListing(id)).called(1);
+      expect(tab().isFlat, isFalse);
+    });
+
     test('a tab closed while its walk starts takes the walk along', () async {
       await cubit.newTab();
       final id = tab().id;
+      final started = Completer<void>();
       final opening = Completer<FlatStart>();
-      when(
-        () => files.openFlatListing(any(), any(), any()),
-      ).thenAnswer((_) => opening.future);
+      when(() => files.openFlatListing(id, home, any())).thenAnswer((_) {
+        started.complete();
+        return opening.future;
+      });
       final toggled = cubit.toggleFlatView();
+      await started.future;
       await cubit.closeTab();
-      final walk = StreamController<FlatBatch>();
+      verify(() => files.closeListing(id)).called(1);
+
+      final cancelled = Completer<void>();
+      final walk = StreamController<FlatBatch>(onCancel: cancelled.complete);
       opening.complete(
         FlatStart(
           listing: const Listing(location: home, entries: []),
@@ -313,7 +331,8 @@ void main() {
         ),
       );
       await toggled;
-      verify(() => files.closeListing(id)).called(greaterThanOrEqualTo(2));
+      expect(cancelled.isCompleted, isTrue);
+      verify(() => files.closeListing(id)).called(1);
       expect(cubit.state.tabs.any((t) => t.isFlat), isFalse);
       await walk.close();
     });

@@ -3,7 +3,8 @@
 use std::fs;
 use std::path::Path;
 
-use ferryx_vfs::error::VfsError;
+use ferryx_vfs::error::{VfsError, VfsResult};
+use ferryx_vfs::trash::{trash_items_when, TrashReceipt};
 use walkdir::WalkDir;
 
 use crate::identity::FileIdentity;
@@ -44,7 +45,28 @@ fn still_selected(ctx: &OpContext, path: &Path, expected: Option<&str>) -> bool 
 
 /// Items trashed at once: the freedesktop trash is listed once per batch
 /// to find the receipts.
-const TRASH_BATCH: usize = 64;
+pub(crate) const TRASH_BATCH: usize = 64;
+
+/// The whole batch has already run. Save every receipt before a question
+/// about a failed item can stop the operation. Return the indices still
+/// to handle, with no error for paths rejected by the precondition.
+pub(crate) fn record_trashed(
+    ctx: &OpContext,
+    results: Vec<Option<VfsResult<TrashReceipt>>>,
+) -> Vec<(usize, Option<VfsError>)> {
+    let mut pending = Vec::new();
+    for (index, result) in results.into_iter().enumerate() {
+        match result {
+            Some(Ok(receipt)) => {
+                ctx.record(Change::Trashed { receipt });
+                ctx.item_done();
+            }
+            Some(Err(error)) => pending.push((index, Some(error))),
+            None => pending.push((index, None)),
+        }
+    }
+    pending
+}
 
 /// Moves the sources to the trash, keeping a receipt of each for undo;
 /// an item that fails is asked about on its own.
@@ -54,24 +76,26 @@ fn trash(ctx: &OpContext, request: &OpRequest) -> Result<(), Abort> {
         ctx.check()?;
         ctx.set_current(&batch[0]);
         let identity = |index| expected(request, chunk * TRASH_BATCH + index);
-        let results = ferryx_vfs::trash::trash_items_when(batch, |index, path| {
-            still_selected(ctx, path, identity(index))
-        });
-        for (index, (path, result)) in batch.iter().zip(results).enumerate() {
-            let mut result = result;
-            while let Some(outcome) = result {
-                match outcome {
-                    Ok(receipt) => {
+        let results = trash_items_when(batch, |index, path| still_selected(ctx, path, identity(index)));
+        for (index, error) in record_trashed(ctx, results) {
+            let Some(mut error) = error else {
+                ctx.item_done();
+                continue;
+            };
+            let path = &batch[index];
+            ctx.set_current(path);
+            while ctx.ask_error(path, &error)? {
+                ctx.check()?;
+                let retry = trash_items_when(std::slice::from_ref(path), |_, path| {
+                    still_selected(ctx, path, identity(index))
+                });
+                match retry.into_iter().next().flatten() {
+                    Some(Ok(receipt)) => {
                         ctx.record(Change::Trashed { receipt });
                         break;
                     }
-                    Err(e) => {
-                        if !ctx.ask_error(path, &e)? || !still_selected(ctx, path, identity(index)) {
-                            break;
-                        }
-                        let retried = ferryx_vfs::trash::trash_items(std::slice::from_ref(path));
-                        result = retried.into_iter().next();
-                    }
+                    Some(Err(next)) => error = next,
+                    None => break,
                 }
             }
             ctx.item_done();

@@ -904,6 +904,7 @@ extension _WorkspaceActions on _WorkspaceScreenState {
           map: widget.shortcutMap,
           journal: widget.operations.currentJournal,
           flat: tab?.isFlat ?? false,
+          search: tab?.search != null,
           remote: tab?.location.isRemote ?? false,
           isFavorite: _isFavoriteLocation,
           canGoBack: tab?.canGoBack ?? false,

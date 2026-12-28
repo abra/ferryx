@@ -13,10 +13,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use ferryx_vfs::error::VfsError;
+use ferryx_vfs::native::rename_noreplace;
 use ferryx_vfs::trash::{self, TrashReceipt};
 use serde::{Deserialize, Serialize};
 
 use crate::copy;
+use crate::delete::{record_trashed, TRASH_BATCH};
 use crate::identity::FileIdentity;
 use crate::journal::{Change, Direction, Fingerprint, Step};
 use crate::runner::{Job, Journaling, OpContext, Runner};
@@ -31,7 +33,7 @@ pub enum IssueKind {
     Occupied,
     /// The item changed since: it still goes, but the user should know.
     Changed,
-    /// The moved item at this path is no longer the recorded object.
+    /// The item at this path is no longer the recorded object.
     Replaced,
     /// The step overwrote the item: its earlier contents are gone.
     Lost,
@@ -70,16 +72,20 @@ pub struct Check {
 /// Paths the walk empties (where an item leaves) and fills (where an item
 /// comes back).
 fn vacated(step: &Step) -> HashSet<&Path> {
+    if step.changes.iter().all(|c| matches!(c, Change::Created { .. } | Change::Overwritten { .. })) {
+        return HashSet::new();
+    }
     let mut paths: HashSet<_> = step
         .changes
         .iter()
         .filter_map(|c| match c {
-            Change::Moved { to, identity, .. } | Change::MoveFolderCreated { path: to, identity }
-                if moved_issue(to, *identity).is_none() =>
+            Change::Moved { to, identity, .. }
+            | Change::Created { path: to, identity, .. }
+            | Change::MoveFolderCreated { path: to, identity }
+                if matching_identity(to, *identity).is_ok() =>
             {
                 Some(to.as_path())
             }
-            Change::Created { path, .. } => Some(path.as_path()),
             _ => None,
         })
         .collect();
@@ -106,11 +112,11 @@ fn vacated(step: &Step) -> HashSet<&Path> {
     paths
 }
 
-fn moved_issue(path: &Path, expected: Option<FileIdentity>) -> Option<IssueKind> {
+fn matching_identity(path: &Path, expected: Option<FileIdentity>) -> Result<FileIdentity, IssueKind> {
     match FileIdentity::of(path) {
-        Ok(identity) if expected == Some(identity) => None,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(IssueKind::Missing),
-        _ => Some(IssueKind::Replaced),
+        Ok(identity) if expected == Some(identity) => Ok(identity),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(IssueKind::Missing),
+        _ => Err(IssueKind::Replaced),
     }
 }
 
@@ -139,10 +145,10 @@ pub fn check(step: &Step) -> Check {
     let mut in_trash = trash::are_in_trash(&receipts).into_iter();
     for change in &step.changes {
         let issue = match change {
-            Change::Created { path, fingerprint } => {
+            Change::Created { path, identity, fingerprint } => {
                 total += 1;
-                if path.symlink_metadata().is_err() {
-                    Some(Issue { kind: IssueKind::Missing, path: path.clone() })
+                if let Err(kind) = matching_identity(path, *identity) {
+                    Some(Issue { kind, path: path.clone() })
                 } else if fingerprint.is_some() && Fingerprint::of(path) != *fingerprint {
                     issues.push(Issue { kind: IssueKind::Changed, path: path.clone() });
                     None
@@ -152,7 +158,7 @@ pub fn check(step: &Step) -> Check {
             }
             Change::Moved { from, to, identity } => {
                 total += 1;
-                if let Some(kind) = moved_issue(to, *identity) {
+                if let Err(kind) = matching_identity(to, *identity) {
                     Some(Issue { kind, path: to.clone() })
                 } else if taken(from) {
                     Some(Issue { kind: IssueKind::Occupied, path: from.clone() })
@@ -184,7 +190,8 @@ pub fn check(step: &Step) -> Check {
             }
             Change::MoveFolderCreated { path, identity } => {
                 total += 1;
-                let kind = moved_issue(path, *identity)
+                let kind = matching_identity(path, *identity)
+                    .err()
                     .or_else(|| (!vacated.contains(path.as_path())).then_some(IssueKind::Occupied));
                 kind.map(|kind| Issue { kind, path: path.clone() })
             }
@@ -291,7 +298,7 @@ impl Walk<'_> {
             // freedesktop trash is listed once per run.
             let run_end = |pred: fn(&Change) -> bool| {
                 let mut end = i;
-                while end < changes.len() && end - i < 64 && pred(changes[end]) {
+                while end < changes.len() && end - i < TRASH_BATCH && pred(changes[end]) {
                     end += 1;
                 }
                 end
@@ -322,85 +329,115 @@ impl Walk<'_> {
         Ok(())
     }
 
-    /// Asks about `error` at `path`: `Ok(true)` to try again.
-    fn ask(&self, path: &Path, error: &VfsError) -> Result<bool, Abort> {
-        self.ctx.ask_error(path, error)
-    }
-
-    /// Created items go to the trash.
+    /// Created items go to the trash. Check identity at each move, even
+    /// if the preview found all items intact.
     fn trash(&mut self, changes: &[&Change]) -> Result<(), Abort> {
-        let mut paths = Vec::new();
-        let mut kept = Vec::new();
-        for change in changes {
-            let Change::Created { path, .. } = change else { continue };
-            self.ctx.set_current(path);
-            if path.symlink_metadata().is_err() {
-                // Gone already: nothing to undo, nothing to redo.
-                self.ctx.record_error(path, format!("{} no longer exists", path.display()));
-                self.ctx.item_done();
-                continue;
-            }
-            paths.push(path.clone());
-            kept.push((*change).clone());
-        }
-        let results = trash::trash_items(&paths);
-        for ((path, change), result) in paths.iter().zip(kept).zip(results) {
-            let mut result = result;
-            loop {
-                match result {
-                    Ok(receipt) => {
-                        self.ctx.record(Change::Trashed { receipt });
-                        break;
-                    }
-                    Err(error) => {
-                        if !self.ask(path, &error)? {
-                            self.left.push(change);
-                            break;
-                        }
-                        result = trash::trash_items(std::slice::from_ref(path))
-                            .into_iter()
-                            .next()
-                            .unwrap_or(Err(error));
-                    }
-                }
-            }
-            self.ctx.item_done();
-        }
-        Ok(())
-    }
-
-    /// Trashed items come back from the trash.
-    fn put_back(&mut self, changes: &[&Change]) -> Result<(), Abort> {
-        let receipts: Vec<&TrashReceipt> = changes
+        let mut keep = [false; TRASH_BATCH];
+        let paths: Vec<_> = changes
             .iter()
-            .filter_map(|c| match c {
-                Change::Trashed { receipt } => Some(receipt),
-                _ => None,
+            .map(|change| {
+                let Change::Created { path, .. } = change else { unreachable!() };
+                path
             })
             .collect();
-        let outcomes = trash::put_back_all(&receipts);
-        for (receipt, outcome) in receipts.into_iter().zip(outcomes) {
-            self.ctx.set_current(&receipt.original);
-            let mut outcome = outcome;
-            loop {
-                match outcome {
-                    Ok(()) => {
-                        self.ctx.record(Change::Created {
-                            path: receipt.original.clone(),
-                            fingerprint: Fingerprint::of(&receipt.original),
-                        });
-                        break;
-                    }
-                    Err(error) => {
-                        if !self.ask(&receipt.original, &error)? {
-                            self.left.push(Change::Trashed { receipt: receipt.clone() });
-                            break;
-                        }
-                        outcome = trash::put_back(receipt);
-                    }
+        self.ctx.set_current(paths[0]);
+        let results = trash::trash_items_when(&paths, |index, path| {
+            let Change::Created { identity, .. } = changes[index] else { unreachable!() };
+            self.ready_to_trash(path, *identity, &mut keep[index])
+        });
+        let pending = record_trashed(self.ctx, results);
+        self.retry_batch(changes, pending, keep)
+    }
+
+    fn ready_to_trash(&mut self, path: &Path, identity: Option<FileIdentity>, keep: &mut bool) -> bool {
+        match self.verify_source(path, identity) {
+            Ok(_) => true,
+            Err(issue) => {
+                *keep = issue != IssueKind::Missing;
+                false
+            }
+        }
+    }
+
+    /// Trashed items come back from the trash. Like trashing, putting
+    /// back has already completed for the whole batch when it returns.
+    fn put_back(&mut self, changes: &[&Change]) -> Result<(), Abort> {
+        let receipts: Vec<_> = changes
+            .iter()
+            .map(|change| {
+                let Change::Trashed { receipt } = change else { unreachable!() };
+                receipt
+            })
+            .collect();
+        self.ctx.set_current(&receipts[0].original);
+        let mut failures = Vec::new();
+        for (index, outcome) in trash::put_back_all(&receipts).into_iter().enumerate() {
+            match outcome {
+                Ok(()) => {
+                    self.ctx.record(Change::created(&receipts[index].original));
+                    self.ctx.item_done();
+                }
+                Err(error) => failures.push((index, Some(error))),
+            }
+        }
+        self.retry_batch(changes, failures, [false; TRASH_BATCH])
+    }
+
+    /// A stop while asking about one failure leaves it and all unhandled
+    /// failures on this stack, in order, alongside any replaced items.
+    fn retry_batch(
+        &mut self,
+        changes: &[&Change],
+        pending: Vec<(usize, Option<VfsError>)>,
+        mut keep: [bool; TRASH_BATCH],
+    ) -> Result<(), Abort> {
+        let mut outcome = Ok(());
+        for (index, error) in pending {
+            let change = changes[index];
+            if let Some(error) = error {
+                keep[index] = true;
+                if outcome.is_ok() {
+                    outcome = self.retry(change, error, &mut keep[index]);
                 }
             }
-            self.ctx.item_done();
+            if keep[index] {
+                self.left.push(change.clone());
+            }
+            if outcome.is_ok() {
+                self.ctx.item_done();
+            }
+        }
+        outcome
+    }
+
+    fn retry(&mut self, change: &Change, mut error: VfsError, keep: &mut bool) -> Result<(), Abort> {
+        let path = match change {
+            Change::Created { path, .. } => path,
+            Change::Trashed { receipt } => &receipt.original,
+            _ => unreachable!(),
+        };
+        self.ctx.set_current(path);
+        while self.ctx.ask_error(path, &error)? {
+            self.ctx.check()?;
+            let result = match change {
+                Change::Created { identity, .. } => {
+                    let retry = trash::trash_items_when(std::slice::from_ref(path), |_, path| {
+                        self.ready_to_trash(path, *identity, keep)
+                    });
+                    let Some(result) = retry.into_iter().next().flatten() else { break };
+                    result.map(|receipt| Change::Trashed { receipt })
+                }
+                Change::Trashed { receipt } => trash::put_back(receipt).map(|()| Change::created(path)),
+                _ => unreachable!(),
+            };
+            match result {
+                Ok(inverse) => {
+                    self.ctx.record(inverse);
+                    *keep = false;
+                    break;
+                }
+                Err(next) => error = next,
+            }
         }
         Ok(())
     }
@@ -475,10 +512,10 @@ impl Walk<'_> {
                 let staging = builder.tempdir_in(parent);
                 let stage = staging.and_then(|dir| {
                     let temp = dir.path().join("item");
-                    if moved_issue(to, Some(identity)).is_some() {
+                    if self.checked_move_source(to, Some(identity), change).is_none() {
                         return Ok(None);
                     }
-                    fs::rename(to, &temp)?;
+                    rename_noreplace(to, &temp)?;
                     let _ = dir.keep();
                     Ok(Some(temp))
                 });
@@ -492,7 +529,7 @@ impl Walk<'_> {
                             identity: Some(identity),
                         });
                     }
-                    Ok(None) => self.note_unverified_move(to, change),
+                    Ok(None) => {}
                     Err(e) => {
                         self.ctx.ask_error(to, &VfsError::io(&e, to))?;
                         self.left.push(change.clone());
@@ -518,7 +555,7 @@ impl Walk<'_> {
                 if self.checked_move_source(to, Some(identity), change).is_none() {
                     return Ok(());
                 }
-                match rename_into_free_place(to, from) {
+                match rename_noreplace(to, from) {
                     Ok(()) => {
                         self.vacated.remove(to);
                         self.ctx.record(Change::Moved {
@@ -560,27 +597,30 @@ impl Walk<'_> {
         identity: Option<FileIdentity>,
         change: &Change,
     ) -> Option<FileIdentity> {
-        match moved_issue(path, identity) {
-            Some(IssueKind::Missing) => {
-                self.vacated.remove(path);
-                self.ctx.record_error(path, format!("{} no longer exists", path.display()));
+        match self.verify_source(path, identity) {
+            Ok(identity) => Some(identity),
+            Err(IssueKind::Missing) => None,
+            Err(_) => {
+                self.left.push(change.clone());
                 None
             }
-            Some(_) => {
-                self.note_unverified_move(path, change);
-                None
-            }
-            None => identity,
         }
     }
 
-    fn note_unverified_move(&mut self, path: &Path, change: &Change) {
-        self.vacated.remove(path);
-        self.ctx.record_error(
-            path,
-            format!("the recorded item at {} was replaced or could not be verified", path.display()),
-        );
-        self.left.push(change.clone());
+    fn verify_source(
+        &mut self,
+        path: &Path,
+        identity: Option<FileIdentity>,
+    ) -> Result<FileIdentity, IssueKind> {
+        matching_identity(path, identity).inspect_err(|issue| {
+            self.vacated.remove(path);
+            let message = if *issue == IssueKind::Missing {
+                format!("{} no longer exists", path.display())
+            } else {
+                format!("the recorded item at {} was replaced or could not be verified", path.display())
+            };
+            self.ctx.record_error(path, message);
+        })
     }
 
     /// Makes the missing folders above `path`, on record so that the walk
@@ -602,12 +642,12 @@ impl Walk<'_> {
     fn land_staged(&mut self) {
         for staged in std::mem::take(&mut self.staged) {
             let parent = staged.temp.parent().unwrap();
-            if moved_issue(&staged.temp, staged.identity).is_some() {
+            if matching_identity(&staged.temp, staged.identity).is_err() {
                 self.ctx.record_error(&staged.temp, "the staged item could not be verified".into());
                 let _ = fs::remove_dir(parent);
                 continue;
             }
-            match rename_into_free_place(&staged.temp, &staged.from) {
+            match rename_noreplace(&staged.temp, &staged.from) {
                 Ok(()) => self.ctx.record(Change::Moved {
                     from: staged.to,
                     to: staged.from,
@@ -615,8 +655,8 @@ impl Walk<'_> {
                 }),
                 Err(error) => {
                     let mut to = staged.to;
-                    if moved_issue(&staged.temp, staged.identity).is_none()
-                        && rename_into_free_place(&staged.temp, &to).is_ok()
+                    if matching_identity(&staged.temp, staged.identity).is_ok()
+                        && rename_noreplace(&staged.temp, &to).is_ok()
                     {
                         self.ctx.record_error(&staged.from, VfsError::io(&error, &staged.from).message);
                     } else {
@@ -629,14 +669,6 @@ impl Walk<'_> {
             }
             let _ = fs::remove_dir(parent);
         }
-    }
-}
-
-fn rename_into_free_place(from: &Path, to: &Path) -> std::io::Result<()> {
-    match to.symlink_metadata() {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => fs::rename(from, to),
-        Err(e) => Err(e),
-        Ok(_) => Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists)),
     }
 }
 
@@ -657,22 +689,135 @@ mod tests {
         }
     }
 
-    fn walk(step: &Step) -> (OpContext, Result<(), Abort>) {
-        let request = OpRequest {
+    fn request() -> OpRequest {
+        OpRequest {
             kind: OpKind::Undo,
             sources: Vec::new(),
             archive: None,
             destination: None,
             new_name: None,
             options: OpOptions::default(),
-        };
-        let ctx = OpContext::detached(&request);
+        }
+    }
+
+    fn walk(step: &Step) -> (OpContext, Result<(), Abort>) {
+        let ctx = OpContext::detached(&request());
         let outcome = run(&ctx, step);
         (ctx, outcome)
     }
 
     fn moved(from: &Path, to: &Path) -> Change {
         Change::moved(from, to)
+    }
+
+    #[test]
+    fn a_replacement_folder_blocks_undo_and_is_not_vacated() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("created");
+        fs::create_dir(&path).unwrap();
+        let created = Change::created(&path);
+        fs::rename(&path, dir.path().join("original")).unwrap();
+        fs::create_dir(&path).unwrap();
+
+        let checked = check(&step(vec![created.clone()]));
+        assert_eq!(checked.doable, 0);
+        assert_eq!(checked.issues, [Issue { kind: IssueKind::Replaced, path: path.clone() }]);
+
+        let moved_to = dir.path().join("other");
+        fs::write(&moved_to, b"other").unwrap();
+        let checked = check(&step(vec![moved(&path, &moved_to), created]));
+        assert_eq!(checked.doable, 0);
+        assert_eq!(checked.issues[0].kind, IssueKind::Occupied);
+    }
+
+    #[test]
+    fn a_replacement_after_preview_is_never_trashed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("created");
+        fs::create_dir(&path).unwrap();
+        let s = step(vec![Change::created(&path)]);
+        assert!(check(&s).issues.is_empty());
+
+        fs::rename(&path, dir.path().join("original")).unwrap();
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("child"), b"replacement").unwrap();
+
+        let (ctx, outcome) = walk(&s);
+        outcome.unwrap();
+        assert_eq!(fs::read(path.join("child")).unwrap(), b"replacement");
+        let progress = ctx.snapshot();
+        assert_eq!(progress.errors.len(), 1);
+        assert_eq!(progress.items_done, 1);
+        assert!(ctx.recorded().is_empty());
+        assert_eq!(ctx.recorded_left(), s.changes);
+    }
+
+    #[test]
+    fn aborting_a_batch_keeps_every_receipt_and_only_retries_failures() {
+        let ctx = OpContext::answering(&request(), Answer::Abort);
+        let mut walk = Walk { ctx: &ctx, vacated: HashSet::new(), staged: Vec::new(), left: Vec::new() };
+        let receipt = TrashReceipt { original: "b".into(), token: Some("id".into()), time_deleted: 0 };
+        let items = ["a", "b", "c"].map(|name| Change::created(Path::new(name)));
+        let failures = record_trashed(
+            &ctx,
+            vec![
+                Some(Err(VfsError::unsupported("a"))),
+                Some(Ok(receipt.clone())),
+                Some(Err(VfsError::unsupported("c"))),
+            ],
+        );
+        let outcome = walk.retry_batch(&items.each_ref(), failures, [false; TRASH_BATCH]);
+        assert_eq!(outcome, Err(Abort::Stopped));
+        assert_eq!(ctx.recorded(), [Change::Trashed { receipt }]);
+        assert_eq!(ctx.snapshot().items_done, 1);
+        assert_eq!(walk.left, [items[0].clone(), items[2].clone()]);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn aborting_put_back_records_later_restores_for_redo() {
+        // macOS receipt tokens are paths. Keep both ends in a temporary
+        // folder so this test never uses the system Trash.
+        let dir = tempfile::tempdir().unwrap();
+        let trashed = |name: &str| {
+            let token = dir.path().join(format!("{name}.trashed"));
+            fs::write(&token, b"original").unwrap();
+            Change::Trashed {
+                receipt: TrashReceipt {
+                    original: dir.path().join(name),
+                    token: Some(token.to_string_lossy().into_owned()),
+                    time_deleted: 0,
+                },
+            }
+        };
+        let blocked = trashed("a");
+        let s = step(vec![trashed("b"), blocked.clone()]);
+        fs::write(dir.path().join("a"), b"new").unwrap();
+
+        let ctx = OpContext::answering(&request(), Answer::Abort);
+        assert_eq!(run(&ctx, &s), Err(Abort::Stopped));
+        assert_eq!(fs::read(dir.path().join("a")).unwrap(), b"new");
+        assert_eq!(fs::read(dir.path().join("b")).unwrap(), b"original");
+        assert_eq!(ctx.recorded_left(), [blocked]);
+        assert_eq!(ctx.recorded(), [Change::created(&dir.path().join("b"))]);
+    }
+
+    #[test]
+    fn retry_checks_the_created_file_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("created");
+        fs::write(&path, b"original").unwrap();
+        let created = Change::created(&path);
+        fs::rename(&path, dir.path().join("original")).unwrap();
+        fs::write(&path, b"replaced").unwrap();
+
+        let ctx = OpContext::answering(&request(), Answer::Retry);
+        let mut walk = Walk { ctx: &ctx, vacated: HashSet::new(), staged: Vec::new(), left: Vec::new() };
+        walk.retry_batch(&[&created], vec![(0, Some(VfsError::unsupported("busy")))], [false; TRASH_BATCH])
+            .unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"replaced");
+        assert!(ctx.recorded().is_empty());
+        assert_eq!(walk.left, [created]);
     }
 
     #[test]
@@ -741,8 +886,13 @@ mod tests {
     #[test]
     fn a_missing_item_is_reported_and_dropped() {
         let dir = tempfile::tempdir().unwrap();
-        let s = step(vec![moved(&dir.path().join("a"), &dir.path().join("gone"))]);
-        assert_eq!(check(&s).issues[0].kind, IssueKind::Missing);
+        let created = dir.path().join("created");
+        fs::create_dir(&created).unwrap();
+        let s = step(vec![moved(&dir.path().join("a"), &dir.path().join("gone")), Change::created(&created)]);
+        fs::remove_dir(&created).unwrap();
+        let checked = check(&s);
+        assert_eq!(checked.issues.len(), 2);
+        assert!(checked.issues.iter().all(|issue| issue.kind == IssueKind::Missing));
         let (ctx, outcome) = walk(&s);
         outcome.unwrap();
         assert!(ctx.recorded().is_empty());
@@ -776,11 +926,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("f");
         fs::write(&file, b"1").unwrap();
-        let fingerprint = Fingerprint { size: 99, modified_ms: None };
-        let s = step(vec![
-            Change::Overwritten { path: dir.path().join("o") },
-            Change::Created { path: file.clone(), fingerprint: Some(fingerprint) },
-        ]);
+        let s = step(vec![Change::Overwritten { path: dir.path().join("o") }, Change::created(&file)]);
+        fs::write(&file, b"edited").unwrap();
         let checked = check(&s);
         assert_eq!((checked.doable, checked.total), (1, 1));
         let kinds: Vec<IssueKind> = checked.issues.iter().map(|i| i.kind).collect();

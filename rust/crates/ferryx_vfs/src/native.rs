@@ -325,31 +325,64 @@ pub fn create_file(path: &Path) -> VfsResult<()> {
     fs::OpenOptions::new().write(true).create_new(true).open(path).at(path).map(|_| ())
 }
 
+/// Validates the single path component shared by inline and batch rename.
+pub fn rename_target(path: &Path, new_name: &str) -> VfsResult<PathBuf> {
+    if Path::new(new_name).file_name() != Some(new_name.as_ref()) || new_name.contains('\0') {
+        return Err(VfsError::invalid_name(new_name));
+    }
+    Ok(path.with_file_name(new_name))
+}
+
 /// Renames `path` to `new_name` in the same folder. A name with a
 /// separator or empty is refused; renaming onto an existing item fails.
 pub fn rename(path: &Path, new_name: &str) -> VfsResult<PathBuf> {
-    if new_name.is_empty() || new_name.contains('/') || new_name == "." || new_name == ".." {
-        return Err(VfsError::invalid_name(new_name));
+    let target = rename_target(path, new_name)?;
+    if target != path {
+        rename_noreplace(path, &target).map_err(|error| {
+            let at = if error.kind() == std::io::ErrorKind::AlreadyExists { &target } else { path };
+            VfsError::io(&error, at)
+        })?;
+    } else {
+        path.symlink_metadata().at(path)?;
     }
-    let target = path.with_file_name(new_name);
-    if target != path && target.exists() && !same_file_case_change(path, &target) {
-        return Err(VfsError::new(
-            VfsErrorKind::AlreadyExists,
-            Some(&target),
-            format!("{} already exists", target.display()),
-        ));
-    }
-    fs::rename(path, &target).at(path)?;
     Ok(target)
 }
 
-/// `Readme` → `README` on a case-insensitive file system: the target
-/// "exists" because it is the source.
-fn same_file_case_change(a: &Path, b: &Path) -> bool {
-    let (Some(na), Some(nb)) = (a.file_name(), b.file_name()) else { return false };
-    a.parent() == b.parent()
-        && na != nb
-        && na.to_string_lossy().to_lowercase() == nb.to_string_lossy().to_lowercase()
+/// Let the filesystem resolve case aliases and reject occupied entries in the rename itself.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
+    use rustix::fs::{renameat_with, RenameFlags, CWD};
+    renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE).map_err(Into::into)
+}
+
+#[cfg(windows)]
+pub fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+
+    let wide = |path: &Path| -> std::io::Result<Vec<u16>> {
+        let mut name: Vec<_> = path.as_os_str().encode_wide().collect();
+        if name.contains(&0) {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
+        name.push(0);
+        Ok(name)
+    };
+    let (from, to) = (wide(from)?, wide(to)?);
+    // Both buffers are NUL-terminated. No MOVEFILE_REPLACE_EXISTING or cross-volume copy.
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+pub fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
+    match to.symlink_metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => fs::rename(from, to),
+        Err(e) => Err(e),
+        Ok(_) => Err(std::io::ErrorKind::AlreadyExists.into()),
+    }
 }
 
 /// Free bytes on the volume holding `path`.
@@ -426,6 +459,37 @@ mod tests {
         assert_eq!(create_dir_all(&dir.path().join("n1")).unwrap_err().kind, VfsErrorKind::AlreadyExists);
         assert!(create_file(&dir.path().join("new")).is_ok());
         assert_eq!(create_file(&dir.path().join("new")).unwrap_err().kind, VfsErrorKind::AlreadyExists);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rename_preserves_dangling_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("draft");
+        let dst = dir.path().join("link");
+        fs::write(&src, "draft").unwrap();
+        std::os::unix::fs::symlink("missing", &dst).unwrap();
+        assert_eq!(rename(&src, "link").unwrap_err().kind, VfsErrorKind::AlreadyExists);
+        assert_eq!(fs::read_link(&dst).unwrap(), Path::new("missing"));
+        assert_eq!(fs::read_to_string(src).unwrap(), "draft");
+    }
+
+    #[test]
+    fn case_only_rename_never_overwrites_a_distinct_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("Readme");
+        let target = dir.path().join("README");
+        fs::write(&source, b"first").unwrap();
+        if !target.exists() {
+            fs::write(&target, b"second").unwrap();
+            assert_eq!(rename(&source, "README").unwrap_err().kind, VfsErrorKind::AlreadyExists);
+            assert_eq!(fs::read(&source).unwrap(), b"first");
+            assert_eq!(fs::read(&target).unwrap(), b"second");
+            fs::remove_file(&target).unwrap();
+        }
+        assert_eq!(rename(&source, "README").unwrap(), target);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().next().unwrap().unwrap().file_name(), "README");
+        assert_eq!(fs::read(target).unwrap(), b"first");
     }
 
     /// Each kind of item reads the same from the bulk read as from a stat

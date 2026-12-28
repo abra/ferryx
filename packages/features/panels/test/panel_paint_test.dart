@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:operations_service/operations_service.dart';
 import 'package:panels_feature/panels_feature.dart';
+import 'package:panels_feature/src/panel/inline_rename.dart';
 import 'package:panels_feature/src/panel/panel_header.dart';
 import 'package:panels_feature/src/panel/rows_list.dart';
 
@@ -65,6 +66,64 @@ void main() {
   tearDown(() => h.tearDown());
   PanelCubit left(WidgetTester t) =>
       t.element(find.byType(PanelView).first).read<PanelCubit>();
+
+  Future<PanelCubit> editDraft(WidgetTester t) async {
+    when(() => h.files.rename(any(), any()))
+        .thenAnswer((_) async => '/home/docs/draft.txt');
+    await h.pump(t, left: '/home/docs', right: '/right');
+    final panel = left(t)
+      ..setLayout(PanelLayout.thumbnailIndex)
+      ..moveCursorTo(2);
+    await t.pumpAndSettle();
+    expect(panel.state.active!.focused!.name, 'b.txt');
+    panel.startRenaming();
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(EditableText).first, 'draft.txt');
+    return panel;
+  }
+
+  testWidgets('a removed file cannot redirect an inline rename', (t) async {
+    final panel = await editDraft(t);
+    h.folders['/home/docs']!.removeWhere((e) => e.name == 'b.txt');
+    h.changes.add(panel.state.active!.id);
+    await h.settle(t);
+    expect(panel.state.active!.focused!.name, 'c.md');
+    expect(panel.state.active!.renaming, isNull);
+    expect(find.text('draft.txt'), findsNothing);
+    verifyNever(() => h.files.rename(any(), any()));
+  });
+
+  testWidgets('a stale editor cannot rename the same row in another tab', (
+    t,
+  ) async {
+    final panel = await editDraft(t);
+    final editor = t.widget<InlineRename>(find.byType(InlineRename));
+    final first = panel.state.active!;
+    await panel.newTab(location: first.location);
+    panel.moveCursorTo(first.cursor);
+    panel.startRenaming();
+    expect(panel.state.active!.id, isNot(first.id));
+    expect(panel.state.active!.focused!.path, first.focused!.path);
+    editor.onCommit('draft.txt');
+    editor.onCancel();
+    await h.settle(t);
+    expect(panel.state.active!.renaming, first.cursor);
+    expect(find.text('draft.txt'), findsNothing);
+    verifyNever(() => h.files.rename(any(), any()));
+  });
+
+  testWidgets('an inline rename follows its row through a refresh', (t) async {
+    final panel = await editDraft(t);
+    h.folders['/home/docs']!.removeWhere((e) => e.name == 'a.txt');
+    h.changes.add(panel.state.active!.id);
+    await h.settle(t);
+    expect(panel.state.active!.renaming, 1);
+    expect(panel.state.active!.focused!.name, 'b.txt');
+    expect(find.text('draft.txt'), findsOneWidget);
+    await t.testTextInput.receiveAction(TextInputAction.done);
+    await h.settle(t);
+    verify(() => h.files.rename('/home/docs/b.txt', 'draft.txt')).called(1);
+  });
 
   for (final mode in [2, 0, 1, PanelLayout.thumbnailIndex]) {
     testWidgets(
