@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:component_library/component_library.dart';
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/widgets.dart';
 import 'package:super_clipboard/super_clipboard.dart' show DataReader;
 import 'package:super_drag_and_drop/super_drag_and_drop.dart';
@@ -13,7 +14,7 @@ import 'system_file_drags.dart';
 /// into the drag's feedback. Features see only the targets; the plugin
 /// stays here.
 ///
-/// Per move it hit-tests for the target and asks it; another
+/// Per move it hit-tests for the target. Another
 /// application's first file is read once per drag, as the desktop makes
 /// it available, and every file on the drop.
 class PlatformDropArea extends StatefulWidget {
@@ -39,6 +40,7 @@ class _PlatformDropAreaState extends State<PlatformDropArea> {
   bool _readingFirst = false;
 
   FileDropOperation _lastAnswer = FileDropOperation.none;
+  Set<DropOperation>? _localOperations;
 
   @override
   Widget build(BuildContext context) {
@@ -58,10 +60,20 @@ class _PlatformDropAreaState extends State<PlatformDropArea> {
     final session = event.session;
     if (!identical(session, _session)) _begin(session);
     final target = FileDropTarget.at(context, event.position.global);
+    // Our desktop drag carries one fixed selection. Avoid decoding and
+    // checking every path again for each pixel inside an unchanged target.
+    final local = session.items.firstOrNull?.localData != null;
+    final reuse =
+        local &&
+        identical(target, _hovered) &&
+        setEquals(_localOperations, session.allowedOperations);
     _moveTo(target);
     if (target == null) return DropOperation.none;
-    _readFirstPath(session);
-    _lastAnswer = target.onOver(_info(session, _knownPaths()));
+    if (!reuse) {
+      _localOperations = local ? session.allowedOperations.toSet() : null;
+      if (!local) _readFirstPath(session);
+      _lastAnswer = target.onOver(_info(session, _knownPaths()));
+    }
     return switch (_lastAnswer) {
       FileDropOperation.forbidden => DropOperation.forbidden,
       final answer => toRawOperation(answer) ?? DropOperation.none,
@@ -69,18 +81,26 @@ class _PlatformDropAreaState extends State<PlatformDropArea> {
   }
 
   Future<void> _onDrop(PerformDropEvent event) async {
-    final target =
-        FileDropTarget.at(context, event.position.global) ?? _hovered;
     final session = event.session;
+    if (!identical(session, _session)) return;
+    final target = FileDropTarget.at(context, event.position.global);
+    final previous = _hovered;
     final operation = _lastAnswer;
     _moveTo(null);
-    if (target == null) return;
+    // A transient target may have vanished or moved before release. Never
+    // hand its answer to whatever now occupies the same screen position.
+    if (target == null ||
+        target.id != previous?.id ||
+        toRawOperation(operation) != event.acceptedOperation) {
+      return;
+    }
     final paths = await _readAllPaths(session);
     if (!mounted) return;
     target.onDrop(_info(session, paths), operation);
   }
 
   void _begin(DropSession session) {
+    _moveTo(null);
     _session = session;
     _firstPath = null;
     _readingFirst = false;

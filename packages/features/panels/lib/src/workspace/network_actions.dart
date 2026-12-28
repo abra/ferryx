@@ -219,9 +219,11 @@ extension _NetworkActions on _WorkspaceScreenState {
     PanelTabState tab,
     List<FileEntry> targets,
   ) async {
+    final paths = [for (final t in targets) t.path];
     final picked = await showDeleteDialog(
       context,
-      names: [for (final t in targets) t.name],
+      paths: paths,
+      server: tab.location.server,
       trashDefault: false,
       trashAvailable: false,
       note: _l10n.networkNoTrash,
@@ -231,7 +233,7 @@ extension _NetworkActions on _WorkspaceScreenState {
       side: side,
       location: tab.location,
       kind: OpKind.delete,
-      paths: [for (final t in targets) t.path],
+      paths: paths,
     );
   }
 

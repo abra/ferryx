@@ -920,7 +920,8 @@ bounded byte-window behavior.
 
 Panel deletion has a separate pre-execution stage. Before confirmation,
 the operation service captures local file identities through Rust using
-the selected paths. `PendingDeletionsController` freezes the paths,
+the selected paths. The dialog previews these same paths in a lazy list,
+without rereading selection or file metadata. `PendingDeletionsController` freezes the paths,
 identities, location and side with one five-second timer per panel. The
 timer starts the deletion job at expiry. Cancel/disposal drops the timer
 without starting a job. A duplicate request on the same panel neither
@@ -934,6 +935,9 @@ progress cards in the source slot, outside the file/viewer subtree.
 `WorkspaceOperationsController` tracks operation origins and excludes them
 from the global cards. Esc cancellation is a panel mode: text fields retain
 their own Escape behavior. Waiting work is session-only and is not persisted.
+An operation waiting for input keeps its fraction with animation stopped.
+Only successful compression offers to reveal a result. The action checks
+the file on demand and verifies the active tab again before navigation.
 
 `PanelCubit` (one per side) keeps `PanelState`: the tabs, each a
 `PanelTabState` with its location, the listing the core holds for it, the
@@ -1563,7 +1567,11 @@ the hotkeys and the palette. The panels' side is `native_actions.dart`
   `volume_id`, cached for the drag) moves and another copies. The spot
   lights up with the emphasized selection (`RowLook.dropTarget`) or the
   panel's `AppDropOutline`, and the drop starts an ordinary copy, move or
-  extraction with its questions and progress card.
+  extraction with its questions and progress card. A separate listenable
+  feeds the action, count and destination to the preview so modifier changes
+  leave the rows alone. Local drags also offer a temporary shelf target.
+  `startFileDrag` completes when the desktop ends the session, including
+  cancellation. A shelf drop uses the original rows and preserves cut marks.
 
 **Why super_drag_and_drop.** It is the one package that both drags files
 out and takes them in, with the operation's feedback, on macOS, Windows
@@ -2066,6 +2074,8 @@ the relative folder and locationOf resolves the actual path. Sorting reuses
 Rust's core comparator over supplied metadata, without filesystem restats.
 While a query restarts, sorting keeps the displayed results until the
 replacement is ready. Search tabs cannot also enter Flat view.
+Removing a condition replaces just that tab's query and clears its saved
+label. The old task is detached synchronously before starting the next run.
 Queries are saved instead of stale result lists; reopening reruns them. The
 10,000-hit cap cancels native work and is visible in the toolbar. Explicit
 refresh and application file-operation completion rerun queries; no recursive

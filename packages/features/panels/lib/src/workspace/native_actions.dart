@@ -34,9 +34,14 @@ class _NativeState {
   /// later move.
   int generation = 0;
 
-  final highlights = {
-    for (final side in PanelSide.values) side: ValueNotifier<DropSpot?>(null),
+  final drops = {
+    for (final side in PanelSide.values)
+      side: (
+        highlight: ValueNotifier<DropSpot?>(null),
+        preview: ValueNotifier<DropPreview?>(null),
+      ),
   };
+  final shelfDrag = ValueNotifier<List<FileEntry>?>(null);
 
   /// The volume of each folder a drag asked about, for this drag.
   final volumes = <String, int?>{};
@@ -60,8 +65,10 @@ class _NativeState {
   void dispose() {
     events?.cancel();
     forget();
-    for (final highlight in highlights.values) {
-      highlight.dispose();
+    shelfDrag.dispose();
+    for (final drop in drops.values) {
+      drop.highlight.dispose();
+      drop.preview.dispose();
     }
   }
 }
@@ -307,7 +314,8 @@ extension _NativeActions on _WorkspaceScreenState {
       onLeave: (spot) => _dropLeave(side, spot),
       onDrop: (spot, drag, operation) =>
           unawaited(_drop(side, spot, drag, operation)),
-      highlight: _native.highlights[side]!,
+      highlight: _native.drops[side]!.highlight,
+      preview: _native.drops[side]!.preview,
     );
   }
 
@@ -344,8 +352,17 @@ extension _NativeActions on _WorkspaceScreenState {
           ? const {FileDropOperation.copy, FileDropOperation.move}
           : const {FileDropOperation.copy},
     );
+    if (native) _native.shelfDrag.value = entries;
     unawaited(
-      _platformGuarded(() => _platform.startFileDrag(context, request)),
+      _platformGuarded(() async {
+        try {
+          await _platform.startFileDrag(context, request);
+        } finally {
+          if (mounted && identical(_native.shelfDrag.value, entries)) {
+            _native.shelfDrag.value = null;
+          }
+        }
+      }),
     );
   }
 
@@ -361,19 +378,37 @@ extension _NativeActions on _WorkspaceScreenState {
       allowed: drag.allowed,
       sameVolume: _sameVolume(source, spot.folder),
     );
-    _lightDrop(side, dropAccepts(operation) ? spot : null);
+    final count =
+        source.payload?.paths.length ??
+        (drag.itemCount > 0 ? drag.itemCount : drag.paths.length);
+    final accepted = dropAccepts(operation);
+    _lightDrop(
+      side,
+      accepted ? spot : null,
+      preview: accepted && count > 0
+          ? (
+              folder: spot.folder,
+              operation: operation,
+              extract: source.fromArchive,
+              count: count,
+            )
+          : null,
+    );
     return operation;
   }
 
   void _dropLeave(PanelSide side, DropSpot spot) {
-    final highlight = _native.highlights[side]!;
-    if (highlight.value == spot) highlight.value = null;
+    final drop = _native.drops[side]!;
+    if (drop.highlight.value != spot) return;
+    drop.highlight.value = null;
+    drop.preview.value = null;
   }
 
   /// Lights [spot] on [side] and nothing elsewhere.
-  void _lightDrop(PanelSide side, DropSpot? spot) {
-    for (final entry in _native.highlights.entries) {
-      entry.value.value = entry.key == side ? spot : null;
+  void _lightDrop(PanelSide side, DropSpot? spot, {DropPreview? preview}) {
+    for (final entry in _native.drops.entries) {
+      entry.value.highlight.value = entry.key == side ? spot : null;
+      entry.value.preview.value = entry.key == side ? preview : null;
     }
   }
 

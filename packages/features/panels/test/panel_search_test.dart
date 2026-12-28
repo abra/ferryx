@@ -7,6 +7,7 @@ import 'package:mocktail/mocktail.dart';
 import 'package:monitoring/monitoring.dart';
 import 'package:operations_service/operations_service.dart';
 import 'package:panels_feature/panels_feature.dart';
+import 'package:panels_feature/src/panel/panel_search_state.dart';
 import 'package:preferences_service/preferences_service.dart';
 
 class _Files extends Mock implements FileRepository {}
@@ -138,6 +139,90 @@ void main() {
   );
 
   FindHit hit(String path) => FindHit(path: path, isDir: false, size: 12);
+
+  test(
+    'removing a filter restarts only its tab and rejects stale menu actions',
+    () async {
+      await panel.newSearchTab(request, label: 'Notes');
+      await panel.newSearchTab(request, label: 'Notes');
+      final before = panel.state.active!;
+      final generation = before.search!.generation;
+      panel.showTab(0);
+      await panel.removeSearchFilter(generation, PanelSearchFilter.modified);
+      expect(nextId, 2);
+      panel.showTab(1);
+      updates.add(FindUpdate(findId: 2, hits: [hit('/root/old.txt')]));
+      await settle();
+      expect(panel.state.active!.rows.single.name, 'old.txt');
+
+      await panel.removeSearchFilter(generation, PanelSearchFilter.modified);
+      verify(() => find.cancel(2)).called(1);
+      verifyNever(() => find.cancel(1));
+      expect(panel.state.tabs, hasLength(2));
+      expect(panel.state.active!.id, before.id);
+      expect(panel.state.active!.rows, isEmpty);
+      expect(panel.saved().tabs.first.searchLabel, 'Notes');
+      expect(panel.saved().tabs.first.search, request);
+      expect(panel.saved().tabs.last.searchLabel, isNull);
+      expect(
+        panel.saved().tabs.last.search,
+        const FindRequest(root: '/root', name: '*.txt'),
+      );
+      updates
+        ..add(FindUpdate(findId: 2, hits: [hit('/root/late.txt')], done: true))
+        ..add(FindUpdate(findId: 3, hits: [hit('/root/new.txt')], done: true));
+      await settle();
+      expect(panel.state.active!.rows.single.name, 'new.txt');
+    },
+  );
+
+  test('slow cancellation cannot replace a subsequent filter edit', () async {
+    const filters = FindRequest(
+      root: '/root',
+      name: '*.txt',
+      modifiedWithinDays: 7,
+      content: ContentQuery(text: 'private'),
+      includeFolders: false,
+      includeHidden: true,
+    );
+    final cancel = Completer<void>();
+    when(() => find.cancel(1)).thenAnswer((_) => cancel.future);
+    await panel.newSearchTab(filters);
+    final generation = panel.state.active!.search!.generation;
+    final first = panel.removeSearchFilter(
+      generation,
+      PanelSearchFilter.modified,
+    );
+    await settle();
+    final current = panel.state.active!.search!;
+    expect(current.filters, [
+      PanelSearchFilter.content,
+      PanelSearchFilter.hidden,
+    ]);
+    await panel.removeSearchFilter(generation, PanelSearchFilter.hidden);
+    expect(nextId, 2);
+    await panel.removeSearchFilter(
+      current.generation,
+      PanelSearchFilter.content,
+    );
+    cancel.complete();
+    await first;
+    expect(nextId, 3);
+    final latest = panel.state.active!.search!;
+    expect(latest.filters, [
+      PanelSearchFilter.filesOnly,
+      PanelSearchFilter.hidden,
+    ]);
+    expect(
+      latest.request,
+      const FindRequest(
+        root: '/root',
+        name: '*.txt',
+        includeFolders: false,
+        includeHidden: true,
+      ),
+    );
+  });
 
   test('results keep distinct relative paths, reject paths outside the root '
       'and retain ordinary file command locations', () async {

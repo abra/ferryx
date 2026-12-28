@@ -586,14 +586,27 @@ class FerryxLocalizationsEn extends FerryxLocalizations {
   String get newFileDefaultName => 'untitled.txt';
 
   @override
-  String deleteTitle(int count, String name) {
+  String deleteTitle(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
       other: 'Delete $count items?',
-      one: 'Delete “$name”?',
+      one: 'Delete this item?',
     );
     return '$_temp0';
+  }
+
+  @override
+  String deleteShowMore(int count) {
+    return 'Show $count more';
+  }
+
+  @override
+  String get deleteShowLess => 'Show fewer';
+
+  @override
+  String deleteActionCount(String action, String count) {
+    return '$action ($count)';
   }
 
   @override
@@ -1122,6 +1135,12 @@ class FerryxLocalizationsEn extends FerryxLocalizations {
   String get opStateWaiting => 'Waiting for an answer';
 
   @override
+  String get opArchiveReady => 'Archive ready';
+
+  @override
+  String get opShowInPanel => 'Show in Panel';
+
+  @override
   String get opStateDone => 'Done';
 
   @override
@@ -1547,6 +1566,36 @@ class FerryxLocalizationsEn extends FerryxLocalizations {
 
   @override
   String get findSizeGreater => 'Greater than';
+
+  @override
+  String searchRemoveFilter(String filter) {
+    return 'Remove filter: $filter';
+  }
+
+  @override
+  String searchMoreFilters(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count more filters',
+      one: '1 more filter',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String searchFilterDays(int days) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days days',
+      one: '1 day',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get searchFilesOnly => 'Files only';
 
   @override
   String get findIncludeHidden => 'Include hidden items';
@@ -2955,6 +3004,11 @@ class FerryxLocalizationsEn extends FerryxLocalizations {
   }
 
   @override
+  String dropPreview(String action, String items, String folder) {
+    return '$action $items → $folder';
+  }
+
+  @override
   String get dropIntoItself => 'A folder cannot go into itself';
 
   @override
@@ -3869,6 +3923,11 @@ class FerryxLocalizationsEn extends FerryxLocalizations {
 
   @override
   String get archiveWrongPassword => 'Wrong password';
+
+  @override
+  String archiveCompletionHint(String accept, String cancel) {
+    return '$accept selects a folder, $cancel restores your input';
+  }
 
   @override
   String archiveExtractOneTitle(String name) {

@@ -275,6 +275,10 @@ class _ExtractDialogState extends State<ExtractDialog> {
               hint: l10n.archiveDestinationHint(
                 Chord.keyLabel(LogicalKeyboardKey.tab, platform),
               ),
+              completionHint: l10n.archiveCompletionHint(
+                Chord.keyLabel(LogicalKeyboardKey.enter, platform),
+                Chord.keyLabel(LogicalKeyboardKey.escape, platform),
+              ),
               onSubmitted: (_) => unawaited(_submit()),
             ),
             if (_wholeArchives) ...[
@@ -390,9 +394,15 @@ Future<List<String>> completeFolderPath(
     return text == '~' ? ['~/'] : const [];
   }
   final names = await peek(folder);
-  final matching = [
-    for (final name in names)
-      if (name.toLowerCase().startsWith(prefix)) name,
-  ]..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
-  return [for (final name in matching) '$dirPart$name/'];
+  // Fold each folder only once, even when a short prefix matches thousands.
+  final matching = <({String name, String folded})>[];
+  for (final name in names) {
+    final folded = name.toLowerCase();
+    if (folded.startsWith(prefix)) matching.add((name: name, folded: folded));
+  }
+  matching.sort((a, b) {
+    final order = a.folded.compareTo(b.folded);
+    return order == 0 ? a.name.compareTo(b.name) : order;
+  });
+  return [for (final match in matching) '$dirPart${match.name}/'];
 }

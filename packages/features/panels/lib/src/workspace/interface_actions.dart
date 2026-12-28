@@ -95,14 +95,32 @@ extension _InterfaceActions on _WorkspaceScreenState {
   void _shelveTargets({required bool cut, required bool replace}) {
     final targets = _targetsOrNotice();
     if (targets.isEmpty || _nativePaths(targets) == null) return;
-    final wasShown = _workspace.state.shelfShown;
-    final wasEmpty = _workspace.state.shelf.isEmpty;
-    _workspace.shelve([
+    _addToShelf([
       for (final entry in targets) ShelfItem(entry, cut: cut),
     ], replace: replace);
     _active.clearSelection();
-    if (!wasShown && !wasEmpty) {
-      showAppNotice(context, _l10n.shelfAdded(targets.length));
+  }
+
+  /// A drop adds references and leaves Vim's existing move marks intact.
+  void _shelveDrag(List<FileEntry> entries) {
+    if (!mounted) return;
+    if (identical(_native.shelfDrag.value, entries)) {
+      _native.shelfDrag.value = null;
+    }
+    final cut = {
+      for (final item in _workspace.state.shelf.items)
+        if (item.cut) item.path,
+    };
+    _addToShelf([
+      for (final entry in entries)
+        ShelfItem(entry, cut: cut.contains(entry.path)),
+    ]);
+  }
+
+  void _addToShelf(List<ShelfItem> items, {bool replace = false}) {
+    _workspace.shelve(items, replace: replace);
+    if (!_workspace.state.shelfShown) {
+      showAppNotice(context, _l10n.shelfAdded(items.length));
     }
   }
 

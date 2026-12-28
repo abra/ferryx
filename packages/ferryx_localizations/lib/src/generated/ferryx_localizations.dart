@@ -1052,8 +1052,26 @@ abstract class FerryxLocalizations {
   /// No description provided for @deleteTitle.
   ///
   /// In en, this message translates to:
-  /// **'{count, plural, =1{Delete “{name}”?} other{Delete {count} items?}}'**
-  String deleteTitle(int count, String name);
+  /// **'{count, plural, =1{Delete this item?} other{Delete {count} items?}}'**
+  String deleteTitle(int count);
+
+  /// No description provided for @deleteShowMore.
+  ///
+  /// In en, this message translates to:
+  /// **'Show {count} more'**
+  String deleteShowMore(int count);
+
+  /// No description provided for @deleteShowLess.
+  ///
+  /// In en, this message translates to:
+  /// **'Show fewer'**
+  String get deleteShowLess;
+
+  /// No description provided for @deleteActionCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{action} ({count})'**
+  String deleteActionCount(String action, String count);
 
   /// No description provided for @deleteMessageTrash.
   ///
@@ -1811,6 +1829,18 @@ abstract class FerryxLocalizations {
   /// **'Waiting for an answer'**
   String get opStateWaiting;
 
+  /// No description provided for @opArchiveReady.
+  ///
+  /// In en, this message translates to:
+  /// **'Archive ready'**
+  String get opArchiveReady;
+
+  /// No description provided for @opShowInPanel.
+  ///
+  /// In en, this message translates to:
+  /// **'Show in Panel'**
+  String get opShowInPanel;
+
   /// No description provided for @opStateDone.
   ///
   /// In en, this message translates to:
@@ -2488,6 +2518,30 @@ abstract class FerryxLocalizations {
   /// In en, this message translates to:
   /// **'Greater than'**
   String get findSizeGreater;
+
+  /// No description provided for @searchRemoveFilter.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove filter: {filter}'**
+  String searchRemoveFilter(String filter);
+
+  /// No description provided for @searchMoreFilters.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 more filter} other{{count} more filters}}'**
+  String searchMoreFilters(int count);
+
+  /// No description provided for @searchFilterDays.
+  ///
+  /// In en, this message translates to:
+  /// **'{days, plural, =1{1 day} other{{days} days}}'**
+  String searchFilterDays(int days);
+
+  /// No description provided for @searchFilesOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'Files only'**
+  String get searchFilesOnly;
 
   /// No description provided for @findIncludeHidden.
   ///
@@ -5051,6 +5105,12 @@ abstract class FerryxLocalizations {
   /// **'“{name}” is too large to look at from an archive'**
   String quickLookTooLarge(String name);
 
+  /// No description provided for @dropPreview.
+  ///
+  /// In en, this message translates to:
+  /// **'{action} {items} → {folder}'**
+  String dropPreview(String action, String items, String folder);
+
   /// No description provided for @dropIntoItself.
   ///
   /// In en, this message translates to:
@@ -6358,6 +6418,12 @@ abstract class FerryxLocalizations {
   /// In en, this message translates to:
   /// **'Wrong password'**
   String get archiveWrongPassword;
+
+  /// No description provided for @archiveCompletionHint.
+  ///
+  /// In en, this message translates to:
+  /// **'{accept} selects a folder, {cancel} restores your input'**
+  String archiveCompletionHint(String accept, String cancel);
 
   /// No description provided for @archiveExtractOneTitle.
   ///

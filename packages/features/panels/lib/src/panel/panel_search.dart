@@ -18,6 +18,25 @@ extension PanelSearchTabs on PanelCubit {
     await _openSearch(index, request, label: label);
   }
 
+  /// A menu can outlive the tab or the query that opened it. Editing a saved
+  /// query detaches this tab from its label and leaves the saved search alone.
+  Future<void> removeSearchFilter(
+    int generation,
+    PanelSearchFilter filter,
+  ) async {
+    final tab = state.active;
+    final search = tab?.search;
+    if (tab == null ||
+        tab.loading ||
+        search == null ||
+        search.generation != generation ||
+        !search.filters.contains(filter)) {
+      return;
+    }
+    _stale.remove(tab.id);
+    await _openSearch(state.activeIndex, search.without(filter));
+  }
+
   Future<void> stopSearch() async {
     final tab = state.active;
     final search = tab?.search;
@@ -52,19 +71,18 @@ extension PanelSearchTabs on PanelCubit {
     bool refreshing = false,
   }) async {
     final service = _find;
-    final before = state.tabs.elementAtOrNull(index);
-    if (service == null || before == null || isClosed) return;
-    final load = _loads[before.id];
-    await _stopSearch(before.id);
-    index = state.tabs.indexWhere((item) => item.id == before.id);
-    if (isClosed || index < 0 || _loads[before.id] != load) return;
+    final tab = state.tabs.elementAtOrNull(index);
+    if (service == null || tab == null || isClosed) return;
+    // TaskSession invalidates the old run synchronously. Install its
+    // replacement before awaiting cleanup so a slow cancel cannot overtake
+    // a second edit or a stop.
+    final stopping = _stopSearch(tab.id);
     final generation = ++_searchGeneration;
     final search = PanelSearchState(
       request: request,
       generation: generation,
       label: label,
     );
-    final tab = state.tabs[index];
     _emitSearchState(
       state.withTab(
         index,
@@ -183,7 +201,7 @@ extension PanelSearchTabs on PanelCubit {
       },
     );
     _searchTasks[tab.id] = task;
-    await task.start(() => service.start(request));
+    await Future.wait([stopping, task.start(() => service.start(request))]);
   }
 
   List<FileEntry> _searchEntries(

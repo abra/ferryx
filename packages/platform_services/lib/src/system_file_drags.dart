@@ -19,9 +19,8 @@ import 'offscreen_image.dart';
 /// point under the pointer, so a thousand files start a drag about as
 /// quickly as one (a pixel to send each, not a thousand large images).
 class SystemFileDrags {
-  /// Starts the drag at [FileDragRequest.position]; completes once the
-  /// session is under way (the drop comes later, through the window's
-  /// drop area).
+  /// Starts at [FileDragRequest.position] and completes when the desktop
+  /// finishes the session, including cancellation outside the window.
   Future<void> start(BuildContext context, FileDragRequest request) async {
     final ratio = View.of(context).devicePixelRatio;
     final picture = await paintOffscreen(
@@ -95,7 +94,8 @@ class SystemFileDrags {
       return;
     }
     final session = dragContext.newSession();
-    session.dragCompleted.addListener(configuration.disposeImages);
+    final finished = Completer<void>();
+    session.dragCompleted.addListener(finished.complete);
     try {
       await dragContext.startDrag(
         buildContext: context,
@@ -106,10 +106,12 @@ class SystemFileDrags {
     } on Object {
       // The desktop refused the drag (the button went up first): nothing
       // will release the items.
-      session.dragCompleted.removeListener(configuration.disposeImages);
+      session.dragCompleted.removeListener(finished.complete);
       _release(handles, items, picture);
       rethrow;
     }
+    await finished.future;
+    configuration.disposeImages();
   }
 
   void _release(

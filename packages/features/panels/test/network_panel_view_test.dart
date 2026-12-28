@@ -261,7 +261,7 @@ void main() {
             builder: (context) => TextButton(
               onPressed: () => result = showDeleteDialog(
                 context,
-                names: const ['notes.txt'],
+                paths: const ['/home/notes.txt'],
                 trashDefault: trashDefault,
                 trashAvailable: true,
               ),
@@ -303,7 +303,8 @@ void main() {
           builder: (context) => FilledButton(
             onPressed: () => result = showDeleteDialog(
               context,
-              names: const ['index.html'],
+              paths: const ['/srv/index.html'],
+              server: box,
               trashDefault: false,
               trashAvailable: false,
               note: en.networkNoTrash,
@@ -316,6 +317,13 @@ void main() {
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
     expect(find.text(en.networkNoTrash), findsOneWidget);
+    expect(find.text('index.html'), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is AppTooltip && w.message == srv.join('index.html').display,
+      ),
+      findsOneWidget,
+    );
     expect(find.text(en.deleteToTrash), findsNothing);
     expect(find.text(en.deletePermanently), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);

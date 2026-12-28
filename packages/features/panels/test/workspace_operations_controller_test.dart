@@ -81,6 +81,7 @@ void main() {
       return ask?.call(question) ?? Future.value(Answer.skip);
     },
     onFinished: () => finished++,
+    revealArchive: (_) async {},
   );
 
   testWidgets('restores current cards and applies the same completion rules', (
@@ -99,6 +100,31 @@ void main() {
     await tester.pump(const Duration(milliseconds: 1));
     expect(forgotten, [1]);
     expect(cards.operations.map((p) => p.id), [3]);
+  });
+
+  testWidgets('both views of a result must release it before dismissal', (
+    tester,
+  ) async {
+    final cards = start();
+    final stack = Object();
+    final dialog = Object();
+    progress.add(_report(1, kind: OpKind.compress));
+    cards.holdResult(1, stack, held: true);
+    progress.add(_report(1, kind: OpKind.compress, state: OpState.done));
+    await tester.pump(const Duration(seconds: 4));
+    expect(forgotten, isEmpty);
+    var changes = 0;
+    cards.addListener(() => changes++);
+    cards.holdResult(1, dialog, held: true);
+    cards.holdResult(1, stack, held: false);
+    await tester.pump(const Duration(seconds: 4));
+    expect(forgotten, isEmpty);
+    cards.holdResult(1, dialog, held: false);
+    await tester.pump(const Duration(seconds: 2));
+    expect(changes, 0);
+    await tester.pump(const Duration(seconds: 1));
+    expect(forgotten, [1]);
+    expect(changes, 1);
   });
 
   testWidgets(

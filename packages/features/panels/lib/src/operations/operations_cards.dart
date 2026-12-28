@@ -56,6 +56,7 @@ class OperationsCards extends StatelessWidget {
                   title: titles[operation.id],
                   controller: controller,
                   service: service,
+                  inDialog: true,
                 );
               },
             ),
@@ -105,6 +106,7 @@ class _OperationCard extends StatelessWidget {
     this.title,
     required this.controller,
     required this.service,
+    this.inDialog = false,
     super.key,
   });
 
@@ -114,8 +116,23 @@ class _OperationCard extends StatelessWidget {
   final String? title;
   final WorkspaceOperationsController controller;
   final OperationsService service;
+  final bool inDialog;
 
   void onAnswer() => unawaited(controller.ask(progress.id));
+
+  // Compression reports its path before creating the file. Other operations
+  // may report only the last of several results.
+  String? get _archivePath {
+    final path = progress.resultPath;
+    if (progress.kind != OpKind.compress ||
+        progress.state != OpState.done ||
+        progress.errors.isNotEmpty ||
+        path == null ||
+        !PathText.isLocalAbsolute(path)) {
+      return null;
+    }
+    return path;
+  }
 
   Future<void> _details(BuildContext context) async {
     final l10n = context.l10n;
@@ -183,11 +200,19 @@ class _OperationCard extends StatelessWidget {
         progress.state == OpState.failed ||
         progress.state == OpState.doneWithErrors;
     final destination = progress.destination;
-    final title = this.title ?? l10n.operationTitle(progress);
-    final detail = finished
-        ? l10n.operationState(progress.state)
-        : waiting
-        ? l10n.opStateWaiting
+    final archive = _archivePath;
+    final title = archive == null
+        ? this.title ?? l10n.operationTitle(progress)
+        : l10n.opArchiveReady;
+    final state = l10n.operationState(progress.state);
+    void reveal() {
+      if (archive == null) return;
+      if (inDialog) Navigator.of(context).pop();
+      unawaited(controller.revealArchive(archive));
+    }
+
+    final detail = finished || waiting
+        ? state
         : [
             if (progress.bytesTotal > 0)
               l10n.opProgressBytes(
@@ -206,7 +231,7 @@ class _OperationCard extends StatelessWidget {
             (a, b) => a == null ? b : l10n.joinedDetails(a, b),
           );
     final firstError = progress.errors.firstOrNull;
-    return PixelSnap(
+    final card = PixelSnap(
       child: Container(
         width: OperationsCards.cardWidth,
         padding: const EdgeInsets.fromLTRB(
@@ -237,13 +262,22 @@ class _OperationCard extends StatelessWidget {
                 ),
                 const SizedBox(width: AppSpacing.sm),
                 Expanded(
-                  child: Text(
-                    destination != null && !finished
-                        ? l10n.opTitleTo(title, PathText.baseName(destination))
-                        : title,
-                    style: context.text.titleSmall,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                  // Announce state transitions without reading each byte tick.
+                  child: Semantics(
+                    container: true,
+                    liveRegion: true,
+                    label: archive == null ? state : null,
+                    child: Text(
+                      destination != null && !finished
+                          ? l10n.opTitleTo(
+                              title,
+                              PathText.baseName(destination),
+                            )
+                          : title,
+                      style: context.text.titleSmall,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                 ),
                 if (firstError != null ||
@@ -255,13 +289,21 @@ class _OperationCard extends StatelessWidget {
                     tooltip: l10n.operationDetails,
                     onPressed: () => unawaited(_details(context)),
                   ),
-                if (waiting)
-                  HintTarget(
-                    onActivate: onAnswer,
-                    child: OutlinedButton(
-                      style: AppButtonStyles.small(context),
-                      onPressed: onAnswer,
-                      child: Text(l10n.actionView),
+                if (archive != null || waiting)
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      maxWidth: OperationsCards.cardWidth / 2,
+                    ),
+                    child: HintTarget(
+                      onActivate: waiting ? onAnswer : reveal,
+                      child: OutlinedButton(
+                        style: AppButtonStyles.small(context),
+                        onPressed: waiting ? onAnswer : reveal,
+                        child: Text(
+                          waiting ? l10n.actionView : l10n.opShowInPanel,
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
                     ),
                   )
                 else if (!finished) ...[
@@ -279,7 +321,8 @@ class _OperationCard extends StatelessWidget {
                     tooltip: l10n.actionStop,
                     onPressed: () => unawaited(service.cancel(progress.id)),
                   ),
-                ] else
+                ],
+                if (finished)
                   AppIconButton(
                     icon: AppIcons.close,
                     tooltip: l10n.actionClose,
@@ -290,11 +333,19 @@ class _OperationCard extends StatelessWidget {
             if (!finished) ...[
               const SizedBox(height: AppSpacing.sm),
               AppProgressBar(
-                value: waiting ? 0 : progress.fraction,
-                animate: !paused,
+                value: progress.fraction,
+                animate: !paused && !waiting,
               ),
             ],
-            if (detail != null) ...[
+            if (archive != null) ...[
+              const SizedBox(height: AppSpacing.xs),
+              AppMiddleEllipsis(
+                PathText.baseName(archive),
+                style: context.text.bodySmall!.copyWith(
+                  color: colors.textMuted,
+                ),
+              ),
+            ] else if (detail != null) ...[
               const SizedBox(height: AppSpacing.xs),
               Text(
                 detail,
@@ -332,6 +383,14 @@ class _OperationCard extends StatelessWidget {
         ),
       ),
     );
+    // Keep the same focus subtree if compression finishes while the user
+    // is already on the card's Details button.
+    if (progress.kind != OpKind.compress) return card;
+    return _KeepResultVisible(
+      controller: controller,
+      id: progress.id,
+      child: card,
+    );
   }
 
   static IconData _iconOf(OpKind kind) => switch (kind) {
@@ -347,4 +406,57 @@ class _OperationCard extends StatelessWidget {
     OpKind.undo => AppIcons.undo,
     OpKind.redo => AppIcons.redo,
   };
+}
+
+class _KeepResultVisible extends StatefulWidget {
+  const _KeepResultVisible({
+    required this.controller,
+    required this.id,
+    required this.child,
+  });
+
+  final WorkspaceOperationsController controller;
+  final int id;
+  final Widget child;
+
+  @override
+  State<_KeepResultVisible> createState() => _KeepResultVisibleState();
+}
+
+class _KeepResultVisibleState extends State<_KeepResultVisible> {
+  bool _hovered = false;
+  bool _focused = false;
+
+  void _update() => widget.controller.holdResult(
+    widget.id,
+    this,
+    held: _hovered || _focused,
+  );
+
+  @override
+  void dispose() {
+    // A card may scroll out of the full list without a pointer exit.
+    widget.controller.holdResult(widget.id, this, held: false);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Focus(
+    canRequestFocus: false,
+    onFocusChange: (focused) {
+      _focused = focused;
+      _update();
+    },
+    child: MouseRegion(
+      onEnter: (_) {
+        _hovered = true;
+        _update();
+      },
+      onExit: (_) {
+        _hovered = false;
+        _update();
+      },
+      child: widget.child,
+    ),
+  );
 }

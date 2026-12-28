@@ -6,6 +6,7 @@ import 'package:ferryx_localizations/ferryx_localizations.dart';
 import 'package:file_repository/file_repository.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mocktail/mocktail.dart';
@@ -15,6 +16,7 @@ import 'package:panels_feature/panels_feature.dart';
 import 'package:panels_feature/src/native/drag_image.dart';
 import 'package:panels_feature/src/native/drop_plan.dart';
 import 'package:panels_feature/src/panel/rows_brief.dart';
+import 'package:panels_feature/src/workspace/shelf.dart';
 import 'package:platform_services/platform_services.dart';
 import 'package:platform_services/testing.dart';
 import 'package:preferences_service/preferences_service.dart';
@@ -23,6 +25,16 @@ import 'package:shortcuts/shortcuts.dart';
 class _Files extends Mock implements FileRepository {}
 
 class _Operations extends Mock implements OperationsService {}
+
+class _DragDesktop extends FakePlatformServices {
+  final finished = Completer<void>();
+
+  @override
+  Future<void> startFileDrag(BuildContext context, FileDragRequest request) {
+    drags.add(request);
+    return finished.future;
+  }
+}
 
 /// The window's side of Quick Look, the share picker and drag and drop,
 /// against a fake desktop: what it asks for, and what it does with what
@@ -500,6 +512,92 @@ void main() {
       expect((drag.image as FileDragImage).count, 2);
     });
 
+    testWidgets('shelving uses the dragged rows, preserves cut marks and '
+        'respects a hidden shelf', (tester) async {
+      final system = _DragDesktop();
+      desktop = system;
+      await pump(tester);
+      final context = tester.element(find.byType(PanelView).first);
+      final workspace = context.read<WorkspaceCubit>()
+        ..shelve([ShelfItem(entry('/home', 'a.txt'), cut: true)])
+        ..showShelf(false);
+      final panel = context.read<PanelCubit>()
+        ..toggleSelectionAt(2)
+        ..toggleSelectionAt(4);
+      await tester.pumpAndSettle();
+      final row = rowNamed('c.txt');
+      final before = tester.getRect(row);
+      final gesture = await press(tester, before.center);
+      await gesture.moveBy(const Offset(0, 20));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(row), before);
+      final request = system.drags.single;
+      expect(request.paths, ['/home/a.txt', '/home/c.txt']);
+      panel
+        ..clearSelection()
+        ..toggleSelectionAt(3);
+      await tester.pumpAndSettle();
+      final target = FileDropTarget.at(
+        context,
+        tester.getCenter(find.text(en.cmdAddToShelf)),
+      )!;
+      final drag = FileDragInfo(allowed: request.allowed, local: request.local);
+      expect(
+        target.onOver(FileDragInfo(allowed: request.allowed)),
+        FileDropOperation.forbidden,
+        reason: 'external',
+      );
+      expect(
+        target.onOver(
+          FileDragInfo(
+            allowed: const {FileDropOperation.move},
+            local: request.local,
+          ),
+        ),
+        FileDropOperation.forbidden,
+      );
+      expect(target.onOver(drag), FileDropOperation.copy);
+      await tester.pumpAndSettle();
+      target.onLeave();
+      target.onDrop(drag, FileDropOperation.copy);
+      system.finished.complete();
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(find.text(en.cmdAddToShelf), findsNothing);
+      expect(workspace.state.shelfShown, isFalse);
+      final items = workspace.state.shelf.items;
+      expect(items.map((item) => item.path), request.paths);
+      expect(items.map((item) => item.cut), [true, false]);
+      expect(panel.state.active!.selected, {'b.txt'});
+      expect(started, isEmpty);
+    });
+
+    testWidgets('cancelling a native drag removes the shelf target', (
+      tester,
+    ) async {
+      final system = _DragDesktop();
+      desktop = system;
+      await pump(tester);
+      final gesture = await press(tester, tester.getCenter(rowNamed('b.txt')));
+      await gesture.moveBy(const Offset(0, 20));
+      await tester.pumpAndSettle();
+      expect(find.text(en.cmdAddToShelf), findsOneWidget);
+      system.finished.complete();
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(find.text(en.cmdAddToShelf), findsNothing);
+      expect(
+        tester
+            .element(find.byType(PanelView).first)
+            .read<WorkspaceCubit>()
+            .state
+            .shelf
+            .isEmpty,
+        isTrue,
+      );
+      expect(started, isEmpty);
+    });
+
     testWidgets('a click with ⌘ that wobbles stays a click', (tester) async {
       await pump(tester);
       await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
@@ -571,6 +669,42 @@ void main() {
       expect(started.single.kind, OpKind.move);
       expect(started.single.sources, ['/other/x.txt']);
       expect(started.single.destination, '/home/docs');
+    });
+
+    testWidgets('drag feedback updates for modifiers without rebuilding rows', (
+      tester,
+    ) async {
+      await pump(tester);
+      final target = targetAt(tester, tester.getCenter(rowNamed('docs')));
+      const drag = FileDragInfo(
+        paths: ['/other/x.txt'],
+        itemCount: 3, // Only the first URL is available during hover.
+        allowed: {FileDropOperation.copy, FileDropOperation.move},
+      );
+      target.onOver(drag);
+      await tester.pumpAndSettle();
+      final list = rows(tester, 0);
+      final label = find.text('Move 3 items → /home/docs');
+      final initial = tester.widget<Text>(label);
+      target.onOver(drag);
+      await tester.pump();
+      expect(tester.widget<Text>(label), same(initial));
+      target.onOver(
+        const FileDragInfo(
+          paths: ['/other/x.txt'],
+          itemCount: 3,
+          allowed: {FileDropOperation.copy},
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(label, findsNothing);
+      expect(find.text('Copy 3 items → /home/docs'), findsOneWidget);
+      expect(rows(tester, 0), same(list));
+      target.onLeave();
+      await tester.pumpAndSettle();
+      expect(find.textContaining('→ /home/docs'), findsNothing);
+      expect(rows(tester, 0).dropRow, isNull);
+      expect(started, isEmpty);
     });
 
     testWidgets('across volumes a copy; ⌥ (copy alone) wins over one volume', (
@@ -670,16 +804,20 @@ void main() {
         local: PanelDragPayload(
           side: PanelSide.right,
           folder: zip,
-          paths: const ['m.txt'],
+          paths: const ['m.txt', 'inner'],
         ).encode(),
+        itemCount: 1,
       );
       expect(target.onOver(drag), FileDropOperation.copy);
+      await tester.pumpAndSettle();
+      expect(find.text('Extract 2 items → /home/docs'), findsOneWidget);
+      expect(find.text(en.cmdAddToShelf), findsNothing);
       target.onDrop(drag, FileDropOperation.copy);
       await tester.pumpAndSettle();
       final request = started.single;
       expect(request.kind, OpKind.extract);
       expect(request.archive, '/home/a.zip');
-      expect(request.sources, ['m.txt']);
+      expect(request.sources, ['m.txt', 'inner']);
       expect(request.destination, '/home/docs');
     });
 

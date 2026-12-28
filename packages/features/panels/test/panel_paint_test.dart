@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:component_library/component_library.dart';
 import 'package:domain_models/domain_models.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -126,6 +127,35 @@ void main() {
   });
 
   for (final mode in [2, 0, 1, PanelLayout.thumbnailIndex]) {
+    testWidgets('layout $mode changes the drop action without painting rows', (
+      t,
+    ) async {
+      when(() => h.files.volumeOf(any())).thenReturn(1);
+      await h.pump(t, left: '/left', right: '/right');
+      left(t).setLayout(mode);
+      await t.pumpAndSettle();
+      final row = find.byWidgetPredicate(
+        (w) => w is RowDragArea && w.entry.path == '/left/001.txt',
+      );
+      final target = FileDropTarget.at(t.element(row), t.getCenter(row))!;
+      FileDropOperation hover(FileDropOperation operation) => target.onOver(
+        FileDragInfo(
+          paths: const ['/right/001.txt'],
+          itemCount: 1,
+          allowed: {operation},
+        ),
+      );
+      expect(hover(FileDropOperation.move), FileDropOperation.move);
+      await t.pumpAndSettle();
+      final paint = await _paints(t, () {
+        expect(hover(FileDropOperation.copy), FileDropOperation.copy);
+      });
+      expect(find.text('Copy 1 item → /left'), findsOneWidget);
+      expect(paint.rows, isEmpty);
+      target.onLeave();
+      await t.pumpAndSettle();
+    });
+
     testWidgets(
       'layout $mode paints only the moving cursor and changed marks',
       (t) async {

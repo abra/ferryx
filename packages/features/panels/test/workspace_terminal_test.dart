@@ -5,6 +5,7 @@ import 'package:domain_models/domain_models.dart';
 import 'package:ferryx_localizations/ferryx_localizations.dart';
 import 'package:file_repository/file_repository.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mocktail/mocktail.dart';
@@ -226,6 +227,54 @@ void main() {
 
   final terminalView = find.byKey(const ValueKey('fake terminal'));
   bool terminalFocused() => views.last.focusNode.hasFocus;
+
+  testWidgets('showing a completed archive switches back to the file tab', (
+    tester,
+  ) async {
+    unawaited(
+      preferences.update(
+        (p) => p.copyWith(
+          terminal: const TerminalPreferences(
+            place: TerminalPlace.panelTab,
+            host: TerminalHost.left,
+          ),
+        ),
+      ),
+    );
+    const folder = Location.native('/archives');
+    const archive = FileEntry(
+      name: 'docs.zip',
+      path: '/archives/docs.zip',
+      kind: EntryKind.file,
+      isDir: false,
+    );
+    when(() => files.stat(archive.path)).thenAnswer((_) async => archive);
+    when(() => files.openListing(any(), folder, any())).thenAnswer(
+      (_) async => const Listing(
+        location: folder,
+        entries: [archive],
+        watched: true,
+      ),
+    );
+    when(() => operations.current).thenReturn({
+      1: OperationProgress(
+        id: 1,
+        kind: OpKind.compress,
+        state: OpState.done,
+        resultPath: archive.path,
+      ),
+    });
+    await pump(tester);
+    expect(terminalFocused(), isTrue);
+    await tester.tap(find.text(en.opShowInPanel));
+    await tester.pumpAndSettle();
+    expect(terminalView, findsNothing);
+    expect(terminal.disposed, isFalse);
+    final left = find.byType(PanelView).first;
+    final panel = tester.element(left).read<PanelCubit>();
+    expect(panel.state.active!.focused?.path, archive.path);
+    expect(tester.widget<PanelView>(left).focusNode.hasFocus, isTrue);
+  });
 
   testWidgets(
     'hidden at first; Control-Option-Up shows it inside the active panel '

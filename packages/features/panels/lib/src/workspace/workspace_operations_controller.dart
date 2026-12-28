@@ -12,6 +12,7 @@ class WorkspaceOperationsController extends ChangeNotifier {
     required OperationsService service,
     required this._ask,
     required this._onFinished,
+    required this.revealArchive,
   }) : _service = service {
     _progress = service.progress.listen(_onProgress);
     for (final progress in service.current.values) {
@@ -49,9 +50,11 @@ class WorkspaceOperationsController extends ChangeNotifier {
   final OperationsService _service;
   final Future<Answer?> Function(OperationQuestion question) _ask;
   final VoidCallback _onFinished;
+  final Future<void> Function(String path) revealArchive;
   late final StreamSubscription<OperationProgress> _progress;
   final _shownOperations = <int, OperationProgress>{};
   final _dismissTimers = <int, Timer>{};
+  final _holds = <int, Set<Object>>{};
   final _operationTitles = <int, String>{};
   final _panels = <int, PanelSide>{};
 
@@ -95,19 +98,37 @@ class WorkspaceOperationsController extends ChangeNotifier {
     }
     if (progress.state.isFinished) {
       _onFinished();
-      _dismissTimers.remove(progress.id)?.cancel();
-      final keep =
-          progress.errors.isNotEmpty ||
-          progress.state == OpState.failed ||
-          progress.state == OpState.doneWithErrors;
-      if (!keep) {
-        _dismissTimers[progress.id] = Timer(
-          const Duration(seconds: 3),
-          () => dismiss(progress.id),
-        );
-      }
+      _scheduleDismissal(progress);
     }
     _changed(updated: existing ? progress.id : null);
+  }
+
+  void _scheduleDismissal(OperationProgress progress) {
+    final id = progress.id;
+    _dismissTimers.remove(id)?.cancel();
+    if (_holds.containsKey(id) ||
+        progress.errors.isNotEmpty ||
+        progress.state == OpState.failed ||
+        progress.state == OpState.doneWithErrors) {
+      return;
+    }
+    _dismissTimers[id] = Timer(const Duration(seconds: 3), () => dismiss(id));
+  }
+
+  /// The same result can appear in the overlay and the full list. Give it
+  /// a fresh timeout once neither card is hovered or focused.
+  void holdResult(int id, Object card, {required bool held}) {
+    final progress = _shownOperations[id];
+    if (progress == null) return;
+    if (held) {
+      (_holds[id] ??= {}).add(card);
+      _dismissTimers.remove(id)?.cancel();
+    } else {
+      final holds = _holds[id];
+      if (holds == null || !holds.remove(card) || holds.isNotEmpty) return;
+      _holds.remove(id);
+      if (progress.state.isFinished) _scheduleDismissal(progress);
+    }
   }
 
   /// Opens a waiting card's question again, unless its dialog is still open.
@@ -136,6 +157,7 @@ class WorkspaceOperationsController extends ChangeNotifier {
   void dismiss(int id) {
     if (_disposed) return;
     _dismissTimers.remove(id)?.cancel();
+    _holds.remove(id);
     _operationTitles.remove(id);
     _panels.remove(id);
     _askedQuestions.removeWhere((asked) => asked.$1 == id);
@@ -155,6 +177,7 @@ class WorkspaceOperationsController extends ChangeNotifier {
       timer.cancel();
     }
     _dismissTimers.clear();
+    _holds.clear();
     _shownOperations.clear();
     _operationTitles.clear();
     _panels.clear();

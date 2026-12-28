@@ -137,7 +137,9 @@ can use Spotlight. **Saved searches…** stores the query and its options,
 including relative ages such as “last 7 days”, which are recalculated when run.
 **Open results in tab** creates a panel tab with paths relative to the search
 root. Open, preview and file operations work on those results. Its toolbar
-can stop, refresh, edit or save the query, or open the root folder. Results
+can stop, refresh, edit or save the query, or open the root folder. Remove a
+condition in the toolbar or its **+N** menu to rerun just this tab. Saved
+searches keep their original conditions. Results
 are capped at 10,000 with an explicit warning. Refresh reruns the query;
 changes made through Ferryx refresh an active search tab. Other programs'
 deep changes require Refresh.
@@ -157,6 +159,8 @@ and conflict questions. Their dialogs show the source folder and let you
 change the destination. The info button opens full paths and error messages
 that you can select or copy. When more than four operations share a stack,
 **All operations** opens a live list with controls for each job.
+While an operation waits for an answer, the progress bar stays at its last
+known position. An unknown total is shown without a percentage.
 When a local copy replaces an existing file, Ferryx keeps the destination
 until the incoming file has been copied and checked. To copy a file beside
 a same-named folder, choose **Keep Both**.
@@ -209,10 +213,12 @@ or **server operations**.
   both actions. In Vim mode, use `yn` for names and `yp` for full paths.
   Selection hints prioritize these two shortcuts, including when marking
   items with Space in Vim Normal mode or using Visual selection.
-- The delete dialog initially selects Trash; permanent deletion is a
-  separate choice.
-- The Shelf collects local files from several folders. Add with ⌥⌘S,
-  show with ⌃⌘S, then copy/move the collected items into one destination.
+- The delete dialog previews the first three names and their folders.
+  Choose **Show more** to review a larger selection. Return cancels a
+  permanent deletion prompt.
+- The Shelf collects local files from several folders. Add with ⌥⌘S or
+  drag rows onto **Add to the Shelf** at the bottom of the window. The files
+  stay in place. Show the Shelf with ⌃⌘S to copy or move them together.
 
 Batch Rename patterns include name/path components (`[N]`, `[E]`, `[A]`,
 `[P]`, `[G]`), substrings (`[N2-4]`, `[N-5,3]`), dates (`[d]`, `[Y]`,
@@ -230,6 +236,7 @@ can be saved. Launching those tools and starting editors inside Ferryx's
 terminal are currently unavailable.
 
 Drag local files between panels, onto folder rows or to/from other apps.
+The receiving panel shows the action, number of items and destination.
 Same-volume drops move; cross-volume drops copy. macOS Option forces copy
 and Command forces move. Windows modifiers are not reported by the drag
 plugin, so the volume rule applies. Archive members drag within Ferryx only.
@@ -262,6 +269,9 @@ with the built-in engine and installed programs.
 
 The dialogs offer format, name, engine and destination choices; the
 extension follows the format. Engine/format choices are remembered.
+In **Extract To**, press Tab for folder suggestions, use the arrow keys to
+preview a match, then Return to accept it or Esc to restore your input.
+After compression succeeds, **Show in Panel** selects the new archive.
 **Settings → Archivers** detects programs, enables/disables them, adds
 manual executable profiles and configures each program.
 

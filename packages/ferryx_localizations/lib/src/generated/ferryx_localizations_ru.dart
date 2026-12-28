@@ -594,14 +594,27 @@ class FerryxLocalizationsRu extends FerryxLocalizations {
   String get newFileDefaultName => 'новый файл.txt';
 
   @override
-  String deleteTitle(int count, String name) {
+  String deleteTitle(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
       other: 'Удалить объекты ($count)?',
-      one: 'Удалить «$name»?',
+      one: 'Удалить этот объект?',
     );
     return '$_temp0';
+  }
+
+  @override
+  String deleteShowMore(int count) {
+    return 'Показать ещё $count';
+  }
+
+  @override
+  String get deleteShowLess => 'Свернуть';
+
+  @override
+  String deleteActionCount(String action, String count) {
+    return '$action ($count)';
   }
 
   @override
@@ -1155,6 +1168,12 @@ class FerryxLocalizationsRu extends FerryxLocalizations {
   String get opStateWaiting => 'Ожидает ответа';
 
   @override
+  String get opArchiveReady => 'Архив готов';
+
+  @override
+  String get opShowInPanel => 'Показать в панели';
+
+  @override
   String get opStateDone => 'Готово';
 
   @override
@@ -1588,6 +1607,38 @@ class FerryxLocalizationsRu extends FerryxLocalizations {
 
   @override
   String get findSizeGreater => 'Больше';
+
+  @override
+  String searchRemoveFilter(String filter) {
+    return 'Снять фильтр «$filter»';
+  }
+
+  @override
+  String searchMoreFilters(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Ещё $count фильтров',
+      few: 'Ещё $count фильтра',
+      one: 'Ещё $count фильтр',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String searchFilterDays(int days) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days дней',
+      few: '$days дня',
+      one: '$days день',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get searchFilesOnly => 'Только файлы';
 
   @override
   String get findIncludeHidden => 'Искать среди скрытых';
@@ -3003,6 +3054,11 @@ class FerryxLocalizationsRu extends FerryxLocalizations {
   }
 
   @override
+  String dropPreview(String action, String items, String folder) {
+    return '$action $items → $folder';
+  }
+
+  @override
   String get dropIntoItself => 'Папку нельзя положить в неё саму';
 
   @override
@@ -3957,6 +4013,11 @@ class FerryxLocalizationsRu extends FerryxLocalizations {
 
   @override
   String get archiveWrongPassword => 'Неверный пароль';
+
+  @override
+  String archiveCompletionHint(String accept, String cancel) {
+    return '$accept выбирает папку, $cancel возвращает введённый путь';
+  }
 
   @override
   String archiveExtractOneTitle(String name) {

@@ -1,11 +1,29 @@
 import 'package:component_library/component_library.dart';
+import 'package:flutter/foundation.dart' show Diagnosticable;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:platform_services/platform_services.dart';
 import 'package:platform_services/src/system_file_drags.dart';
 import 'package:platform_services/testing.dart';
+import 'package:super_drag_and_drop/super_drag_and_drop.dart' as dnd;
 import 'package:super_native_extensions/raw_drag_drop.dart' as raw;
+
+class _Item extends Fake with Diagnosticable implements dnd.DropItem {
+  @override
+  Object get localData => 'selection';
+
+  @override
+  Null get dataReader => null;
+}
+
+class _Session extends Fake with Diagnosticable implements dnd.DropSession {
+  @override
+  final items = <dnd.DropItem>[_Item()];
+
+  @override
+  final allowedOperations = {raw.DropOperation.copy, raw.DropOperation.move};
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -194,6 +212,59 @@ void main() {
   });
 
   group('PlatformDropArea', () {
+    testWidgets('reuses a local plan only until a modifier or target changes', (
+      tester,
+    ) async {
+      final session = _Session();
+      final position = dnd.DropPosition(
+        local: Offset.zero,
+        global: Offset.zero,
+      );
+      final over = dnd.DropOverEvent(session: session, position: position);
+      final drop = dnd.PerformDropEvent(
+        session: session,
+        position: position,
+        acceptedOperation: raw.DropOperation.copy,
+      );
+      var planned = 0;
+      final drops = <String>[];
+      Future<void> pump(String id) => tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(),
+          child: PlatformDropArea(
+            enabled: true,
+            child: FileDropTarget(
+              id: id,
+              onOver: (drag) {
+                planned++;
+                return drag.allowed.contains(FileDropOperation.move)
+                    ? FileDropOperation.move
+                    : FileDropOperation.copy;
+              },
+              onLeave: () {},
+              onDrop: (_, _) => drops.add(id),
+              child: const SizedBox.expand(),
+            ),
+          ),
+        ),
+      );
+      dnd.DropRegion region() => tester.widget(find.byType(dnd.DropRegion));
+      await pump('folder');
+      expect(await region().onDropOver(over), raw.DropOperation.move);
+      expect(await region().onDropOver(over), raw.DropOperation.move);
+      expect(planned, 1);
+      session.allowedOperations.remove(raw.DropOperation.move);
+      expect(await region().onDropOver(over), raw.DropOperation.copy);
+      expect(planned, 2);
+      await pump('shelf');
+      await region().onPerformDrop(drop);
+      expect(drops, isEmpty);
+      await region().onDropOver(over);
+      await region().onPerformDrop(drop);
+      expect(drops, ['shelf']);
+      expect(planned, 3);
+    });
+
     testWidgets('without file drags it is its child alone', (tester) async {
       const child = SizedBox(key: ValueKey('app'));
       await tester.pumpWidget(

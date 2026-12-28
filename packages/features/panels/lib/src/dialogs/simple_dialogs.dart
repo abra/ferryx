@@ -1,6 +1,10 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:component_library/component_library.dart';
 import 'package:domain_models/domain_models.dart';
 import 'package:ferryx_localizations/ferryx_localizations.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'dialog_support.dart';
@@ -71,14 +75,16 @@ enum DeleteChoice { trash, permanent }
 
 Future<DeleteChoice?> showDeleteDialog(
   BuildContext context, {
-  required List<String> names,
+  required List<String> paths,
+  String? server,
   required bool trashDefault,
   required bool trashAvailable,
   String? note,
 }) => showWorkspaceDialog<DeleteChoice>(
   context,
   (context) => _DeleteDialog(
-    names: names,
+    paths: paths,
+    server: server,
     trashDefault: trashDefault && trashAvailable,
     trashAvailable: trashAvailable,
     note: note,
@@ -261,13 +267,15 @@ class _MaskDialogState extends State<_MaskDialog> {
 /// Return cancels).
 class _DeleteDialog extends StatelessWidget {
   const _DeleteDialog({
-    required this.names,
+    required this.paths,
+    this.server,
     required this.trashDefault,
     required this.trashAvailable,
     this.note,
   });
 
-  final List<String> names;
+  final List<String> paths;
+  final String? server;
   final bool trashDefault;
   final bool trashAvailable;
 
@@ -279,10 +287,13 @@ class _DeleteDialog extends StatelessWidget {
     final l10n = context.l10n;
     final colors = context.appColors;
     void pop(DeleteChoice choice) => Navigator.of(context).pop(choice);
+    String action(String label) => paths.length == 1
+        ? label
+        : l10n.deleteActionCount(label, l10n.count(paths.length));
     final permanent = OutlinedButton(
       onPressed: () => pop(DeleteChoice.permanent),
       style: OutlinedButton.styleFrom(foregroundColor: colors.danger),
-      child: Text(l10n.deletePermanently),
+      child: Text(action(l10n.deletePermanently)),
     );
     // Only Return's button is the accent: the Trash when it is the
     // default, else a plain one (Return cancels a permanent delete).
@@ -291,43 +302,192 @@ class _DeleteDialog extends StatelessWidget {
         : trashDefault
         ? FilledButton(
             onPressed: () => pop(DeleteChoice.trash),
-            child: Text(l10n.deleteToTrash),
+            child: Text(action(l10n.deleteToTrash)),
           )
         : OutlinedButton(
             onPressed: () => pop(DeleteChoice.trash),
-            child: Text(l10n.deleteToTrash),
+            child: Text(action(l10n.deleteToTrash)),
           );
     final cancel = OutlinedButton(
       onPressed: () => Navigator.of(context).pop(),
       child: Text(l10n.actionCancel),
     );
     return AppDialog(
-      title: l10n.deleteTitle(names.length, firstName(names)),
+      title: l10n.deleteTitle(paths.length),
       alert: true,
       destructive: !trashDefault,
-      body: Column(
-        mainAxisSize: MainAxisSize.min,
-        // Each line as wide as the alert, aligned as the alert aligns.
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            trashDefault
-                ? l10n.deleteMessageTrash
-                : l10n.deleteMessagePermanent,
-          ),
-          if (note case final note?) ...[
-            const SizedBox(height: AppSpacing.sm),
+      body: AppDialogScrollBody(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
             Text(
-              note,
-              style: context.text.bodySmall?.copyWith(color: colors.textMuted),
+              trashDefault
+                  ? l10n.deleteMessageTrash
+                  : l10n.deleteMessagePermanent,
             ),
+            if (note case final note?) ...[
+              const SizedBox(height: AppSpacing.sm),
+              Text(
+                note,
+                style: context.text.bodySmall?.copyWith(
+                  color: colors.textMuted,
+                ),
+              ),
+            ],
+            const SizedBox(height: AppSpacing.sm),
+            _DeletePreview(paths: paths, server: server),
           ],
-        ],
+        ),
       ),
       actions: [
         cancel,
         if (trashDefault) ...[permanent, ?trash] else ...[?trash, permanent],
       ],
+    );
+  }
+}
+
+/// Only the paths that were captured for this operation. The list is
+/// read-only: expanding it never changes the set being confirmed.
+class _DeletePreview extends StatefulWidget {
+  const _DeletePreview({required this.paths, required this.server});
+
+  final List<String> paths;
+  final String? server;
+
+  @override
+  State<_DeletePreview> createState() => _DeletePreviewState();
+}
+
+class _DeletePreviewState extends State<_DeletePreview> {
+  static const _previewCount = 3;
+  final _scroll = ScrollController(keepScrollOffset: false);
+  bool _expanded = false;
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _page(int direction, double extent) {
+    final position = _scroll.position;
+    final step = math.max(extent, position.viewportDimension - extent);
+    unawaited(
+      position.moveTo(
+        position.pixels + direction * step,
+        duration: context.motion(AppMotion.quick),
+        curve: AppMotion.curve,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final paths = widget.paths;
+    final more = paths.length - _previewCount;
+    final server = widget.server;
+    final rows = _expanded
+        ? paths.length
+        : math.min(_previewCount, paths.length);
+    // Two text lines share the same padding. A fixed extent lets the
+    // scrollbar jump to the last item without laying out every path.
+    final extent = 2 * (AppRowList.extentOf(context) - AppSpacing.xs);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          height: math.min(rows * extent, AppSizes.pickerListMaxHeight),
+          child: AppScrollbar(
+            controller: _scroll,
+            child: ListView.builder(
+              controller: _scroll,
+              itemExtent: extent,
+              padding: EdgeInsets.zero,
+              itemCount: rows,
+              itemBuilder: (context, index) {
+                final path = paths[index];
+                return _DeleteRow(
+                  location: server == null
+                      ? Location.native(path)
+                      : Location.remote(server: server, path: path),
+                );
+              },
+            ),
+          ),
+        ),
+        if (more > 0)
+          // The disclosure owns the scroll keys. The read-only list
+          // needs no extra Tab stops, even for a very large selection.
+          CallbackShortcuts(
+            bindings: {
+              if (_expanded) ...{
+                const SingleActivator(LogicalKeyboardKey.pageUp): () =>
+                    _page(-1, extent),
+                const SingleActivator(LogicalKeyboardKey.pageDown): () =>
+                    _page(1, extent),
+                const SingleActivator(LogicalKeyboardKey.home): () =>
+                    _scroll.jumpTo(0),
+                const SingleActivator(LogicalKeyboardKey.end): () =>
+                    _scroll.jumpTo(_scroll.position.maxScrollExtent),
+              },
+            },
+            child: Semantics(
+              expanded: _expanded,
+              child: TextButton(
+                onPressed: () => setState(() => _expanded = !_expanded),
+                child: Text(
+                  _expanded ? l10n.deleteShowLess : l10n.deleteShowMore(more),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _DeleteRow extends StatelessWidget {
+  const _DeleteRow({required this.location});
+
+  final Location location;
+
+  @override
+  Widget build(BuildContext context) {
+    final parent = location.parent;
+    final path = location.display;
+    return Semantics(
+      label: path,
+      excludeSemantics: true,
+      child: AppTooltip(
+        message: path,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              AppMiddleEllipsis(
+                location.name,
+                style: context.text.bodyMedium!,
+                textAlign: TextAlign.start,
+              ),
+              if (parent != null)
+                AppMiddleEllipsis(
+                  parent.display,
+                  tail: parent.name.characters.length.clamp(3, 14),
+                  style: context.text.bodySmall!.copyWith(
+                    color: context.appColors.textMuted,
+                  ),
+                  textAlign: TextAlign.start,
+                ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

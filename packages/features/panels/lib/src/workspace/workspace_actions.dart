@@ -1185,7 +1185,7 @@ extension _WorkspaceActions on _WorkspaceScreenState {
           if (ask) {
             final picked = await showDeleteDialog(
               context,
-              names: [for (final t in targets) t.name],
+              paths: paths,
               trashDefault: trashDefault,
               trashAvailable: true,
             );

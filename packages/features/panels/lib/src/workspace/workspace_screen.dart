@@ -49,6 +49,7 @@ import 'key_hints.dart';
 import 'panel_actions.dart';
 import 'panel_actions_picker.dart';
 import 'shelf.dart';
+import 'shelf_drop_target.dart';
 import 'shelf_strip.dart';
 import 'tag_menu.dart';
 import 'terminal_dock.dart';
@@ -370,6 +371,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
       service: widget.operations,
       ask: _ask,
       onFinished: _scheduleShelfCheck,
+      revealArchive: _revealArchive,
     );
     _deletions = PendingDeletionsController(onExecute: _executeDeletion);
     _changes = widget.files.directoryChanges.listen(
@@ -953,6 +955,35 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                                 ),
                               ),
                             ),
+                            if (_platform.capabilities.fileDrags && !fullWindow)
+                              Positioned(
+                                left: 0,
+                                right: 0,
+                                bottom: 0,
+                                child: ValueListenableBuilder<List<FileEntry>?>(
+                                  valueListenable: _native.shelfDrag,
+                                  builder: (context, entries, _) => AppPresence(
+                                    child: entries == null
+                                        ? null
+                                        : Padding(
+                                            padding: EdgeInsets.only(
+                                              bottom:
+                                                  workspace.shelfShown &&
+                                                      prefs.showKeyHints
+                                                  ? AppStatusBar.heightOf(
+                                                      context,
+                                                    )
+                                                  : 0,
+                                            ),
+                                            child: ShelfDropTarget(
+                                              entries: entries,
+                                              overShelf: workspace.shelfShown,
+                                              onAdd: _shelveDrag,
+                                            ),
+                                          ),
+                                  ),
+                                ),
+                              ),
                             AppPresence(
                               retainOnExit: !preview.shown,
                               animateInitially: true,

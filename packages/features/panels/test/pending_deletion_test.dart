@@ -293,6 +293,23 @@ void main() {
       expect(find.byType(PendingDeletionCard), findsNothing);
       await tester.pump(const Duration(seconds: 6));
       expect(h.started, isEmpty);
+      final left = panel(tester, PanelSide.left);
+      left.clearSelection();
+      select(left, {'b.txt'});
+      await tester.pump();
+      final dialog = find.byType(AppDialog);
+      expect(
+        find.descendant(of: dialog, matching: find.text('a.txt')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: dialog, matching: find.text('/home/docs')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: dialog, matching: find.text('b.txt')),
+        findsNothing,
+      );
       identity = 'replacement';
       await tester.tap(
         find.widgetWithText(OutlinedButton, en.deletePermanently),

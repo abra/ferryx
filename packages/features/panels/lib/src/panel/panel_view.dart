@@ -928,6 +928,63 @@ class _PanelViewState extends State<PanelView> {
         },
       ),
     );
+    final drag = widget.hooks.drag;
+    final panelHeader = drag == null
+        ? header
+        : Stack(
+            fit: StackFit.passthrough,
+            children: [
+              header,
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: ValueListenableBuilder<DropPreview?>(
+                    valueListenable: drag.preview,
+                    builder: (context, preview, _) => AppPresence(
+                      child: preview == null
+                          ? null
+                          : PanelDropLabel(
+                              preview: preview,
+                              leftInset: widget.leftInset,
+                              rightInset: widget.rightInset,
+                            ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
+    // A hit, cursor move or progress counter leaves the bar's labels and
+    // measured actions unchanged. Each query has its own generation.
+    final searchBar = BlocBuilder<PanelCubit, PanelState>(
+      buildWhen: (before, after) {
+        final a = before.active?.search;
+        final b = after.active?.search;
+        return a?.generation != b?.generation ||
+            a?.running != b?.running ||
+            a?.capped != b?.capped ||
+            (a != null && before.active?.id != after.active?.id);
+      },
+      builder: (context, state) {
+        final tab = state.active;
+        return AppPresence(
+          resize: true,
+          child: switch (tab?.search) {
+            final search? => PanelSearchBar(
+              search: search,
+              onRemoveFilter: (filter) {
+                if (!mounted) return;
+                widget.focusNode.requestFocus();
+                unawaited(_cubit.removeSearchFilter(search.generation, filter));
+              },
+              onStop: () => unawaited(_cubit.stopSearch()),
+              onRefresh: () => unawaited(_cubit.refresh()),
+              onOpenRoot: () => unawaited(_cubit.open(tab!.location)),
+            ),
+            null => null,
+          },
+        );
+      },
+    );
     return BlocConsumer<PanelCubit, PanelState>(
       buildWhen: PanelState.viewChanged,
       listenWhen: (before, after) =>
@@ -1002,7 +1059,7 @@ class _PanelViewState extends State<PanelView> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      header,
+                      panelHeader,
                       AppPresence(
                         resize: true,
                         child: showTabs
@@ -1086,19 +1143,7 @@ class _PanelViewState extends State<PanelView> {
                               )
                             : null,
                       ),
-                      AppPresence(
-                        resize: true,
-                        child: switch (tab.search) {
-                          final search? => PanelSearchBar(
-                            search: search,
-                            onStop: () => unawaited(_cubit.stopSearch()),
-                            onRefresh: () => unawaited(_cubit.refresh()),
-                            onOpenRoot: () =>
-                                unawaited(_cubit.open(tab.location)),
-                          ),
-                          null => null,
-                        },
-                      ),
+                      searchBar,
                       Expanded(
                         child: PanelTerminalBody(
                           retainOnExit: widget.retainTerminalOnExit,

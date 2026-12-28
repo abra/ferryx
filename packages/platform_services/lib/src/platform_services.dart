@@ -67,7 +67,8 @@ abstract class PlatformServices {
   // ─── Drag and drop ───
 
   /// Starts dragging files out of [context]'s window through the desktop's
-  /// own session. Drops come back through `PlatformDropArea`.
+  /// own session. Completes on drop or cancellation. Drops come back
+  /// separately through `PlatformDropArea`.
   Future<void> startFileDrag(BuildContext context, FileDragRequest request);
 
   Future<void> dispose();

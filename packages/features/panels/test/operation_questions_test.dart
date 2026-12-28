@@ -123,6 +123,57 @@ void main() {
     expect(answered, hasLength(2));
   });
 
+  testWidgets('waiting freezes real progress and never invents a percentage', (
+    tester,
+  ) async {
+    await h.pump(tester);
+    final panels = tester
+        .widgetList<PanelView>(find.byType(PanelView))
+        .toList();
+    final bar = find.descendant(
+      of: find.byType(OperationsCards),
+      matching: find.byType(AppProgressBar),
+    );
+    for (final (state, done, total) in [
+      (OpState.running, 73, 100),
+      (OpState.waiting, 73, 100),
+      (OpState.running, 75, 100),
+      (OpState.waiting, 0, 0),
+    ]) {
+      h.progress.add(
+        OperationProgress(
+          id: 1,
+          kind: OpKind.copy,
+          state: state,
+          bytesDone: done,
+          bytesTotal: total,
+        ),
+      );
+      await tester.pumpAndSettle();
+      final progress = tester.widget<AppProgressBar>(bar);
+      expect(progress.animate, state == OpState.running);
+      expect(progress.value, total == 0 ? isNull : done / total);
+      final semantics = tester.widget<Semantics>(
+        find.descendant(of: bar, matching: find.byType(Semantics)).first,
+      );
+      expect(semantics.properties.value, total == 0 ? isNull : '$done%');
+      if (total == 0) {
+        expect(
+          tester
+              .widget<LinearProgressIndicator>(
+                find.descendant(
+                  of: bar,
+                  matching: find.byType(LinearProgressIndicator),
+                ),
+              )
+              .value,
+          isNotNull,
+        );
+      }
+      expect(tester.widgetList<PanelView>(find.byType(PanelView)), panels);
+    }
+  });
+
   testWidgets('progress updates cards without rebuilding either panel', (
     tester,
   ) async {

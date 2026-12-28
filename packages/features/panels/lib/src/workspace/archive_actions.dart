@@ -7,6 +7,39 @@ extension _ArchiveActions on _WorkspaceScreenState {
   /// them (names already say for most).
   static const _detectAtMost = 64;
 
+  /// A completed card may outlive its archive. Check on demand and leave
+  /// the user where they are if they navigate during that check.
+  Future<void> _revealArchive(String path) => _guarded(() async {
+    final tab = _tab;
+    if (tab == null || _restoringWorkspace) return;
+    final entry = await widget.files.stat(path);
+    if (!mounted || _restoringWorkspace) return;
+    final current = _tab;
+    if (current == null ||
+        current.id != tab.id ||
+        current.location != tab.location ||
+        current.loading) {
+      return;
+    }
+    if (entry.kind != EntryKind.file) {
+      throw FerryxException(FerryxErrorKind.notFound, path);
+    }
+    final side = _workspace.state.active;
+    final dock = _dock.state;
+    if (dock.mode == TerminalPlace.panelTab &&
+        dock.host == _terminalHost(side) &&
+        dock.tabSelected) {
+      _dock.selectTab(false);
+      _dockChanged(focusTerminal: false);
+    } else {
+      _focusPanel(side);
+    }
+    await _active.reveal(
+      Location.native(PathText.parentOf(path)!),
+      focusName: entry.name,
+    );
+  });
+
   Future<List<ArchiveTool>> _archiveTools({bool refresh = false}) async {
     final load = widget.loadArchivers;
     if (load == null) return const [];

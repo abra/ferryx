@@ -166,25 +166,175 @@ void main() {
     expect(find.byType(AppCheckbox), findsNothing);
   });
 
-  testWidgets('Tab completes the destination, then moves on', (tester) async {
-    final asked = <String>[];
-    await open(
-      tester,
-      archives: [ExtractSource(name: 'a.zip', path: '/a.zip')],
-      complete: (text) async {
-        asked.add(text);
-        return text == '/dest' ? const [] : ['/data/one/', '/data/two/'];
-      },
-    );
+  group('destination completion', () {
+    const sources = [ExtractSource(name: 'a.zip', path: '/a.zip')];
+    const paths = ['/data/My work/', '/data/My photos/'];
+    final mac = TargetPlatformVariant.only(TargetPlatform.macOS);
     final field = find.byType(EditableText).first;
-    await tester.enterText(field, '/data/');
-    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-    await tester.pumpAndSettle();
-    expect(tester.widget<EditableText>(field).controller.text, '/data/one/');
-    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-    await tester.pumpAndSettle();
-    expect(tester.widget<EditableText>(field).controller.text, '/data/two/');
-    expect(asked, ['/data/']);
+    EditableText entry(WidgetTester tester) =>
+        tester.widget<EditableText>(field);
+    Future<void> press(WidgetTester tester, LogicalKeyboardKey key) async {
+      await tester.sendKeyEvent(key);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('Tab previews only the suffix, then moves on', (tester) async {
+      final asked = <String>[];
+      await open(
+        tester,
+        archives: sources,
+        complete: (text) async {
+          asked.add(text);
+          return paths;
+        },
+      );
+      const prefix = '/data/My ';
+      await tester.enterText(field, prefix);
+      await press(tester, LogicalKeyboardKey.tab);
+      final controller = entry(tester).controller;
+      expect(controller.text, paths.first);
+      expect(controller.selection.textInside(controller.text), 'work/');
+      expect(find.text('My work'), findsOneWidget);
+      expect(find.text('My photos'), findsOneWidget);
+      await press(tester, LogicalKeyboardKey.tab);
+      expect(controller.text, paths.last);
+      expect(controller.selection.textInside(controller.text), 'photos/');
+      await press(tester, LogicalKeyboardKey.tab);
+      expect(entry(tester).focusNode.hasFocus, isFalse);
+      expect(find.byType(AppMenuPanel), findsNothing);
+      expect(asked, [prefix]);
+    }, variant: mac);
+
+    testWidgets(
+      'arrows reuse the listing and Return chooses without extracting',
+      (tester) async {
+        var calls = 0;
+        final result = await open(
+          tester,
+          archives: sources,
+          complete: (_) async {
+            calls++;
+            return List.generate(10000, (i) => '/data/Folder $i/');
+          },
+        );
+        await tester.enterText(field, '/data/');
+        await press(tester, LogicalKeyboardKey.tab);
+        await press(tester, LogicalKeyboardKey.arrowUp);
+        expect(find.byType(AppMenuItem), findsNWidgets(4));
+        expect(find.text('Folder 9999'), findsOneWidget);
+        await press(tester, LogicalKeyboardKey.arrowDown);
+        await press(tester, LogicalKeyboardKey.arrowDown);
+        expect(entry(tester).controller.text, '/data/Folder 1/');
+        await press(tester, LogicalKeyboardKey.enter);
+        expect(find.byType(AppMenuPanel), findsNothing);
+        expect(entry(tester).focusNode.hasFocus, isTrue);
+        expect(entry(tester).controller.selection.isCollapsed, isTrue);
+        expect(calls, 1);
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.pumpAndSettle();
+        expect((await result)?.destination, '/data/Folder 1/');
+      },
+      variant: mac,
+    );
+
+    testWidgets('Escape restores the exact input, then cancels the dialog', (
+      tester,
+    ) async {
+      final result = await open(
+        tester,
+        archives: sources,
+        complete: (_) async => paths,
+      );
+      await tester.enterText(field, '/data/my');
+      final controller = entry(tester).controller;
+      controller.selection = const TextSelection(
+        baseOffset: 6,
+        extentOffset: 8,
+      );
+      final original = controller.value;
+      await press(tester, LogicalKeyboardKey.tab);
+      await press(tester, LogicalKeyboardKey.escape);
+      expect(find.byType(AppMenuPanel), findsNothing);
+      expect(entry(tester).focusNode.hasFocus, isTrue);
+      expect(controller.value, original);
+      await press(tester, LogicalKeyboardKey.escape);
+      expect(await result, isNull);
+    }, variant: mac);
+
+    testWidgets('clicking a suggestion accepts it and keeps the field active', (
+      tester,
+    ) async {
+      await open(tester, archives: sources, complete: (_) async => paths);
+      await tester.enterText(field, '/data/');
+      await press(tester, LogicalKeyboardKey.tab);
+      await tester.tap(find.text('My photos'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AppMenuPanel), findsNothing);
+      expect(entry(tester).focusNode.hasFocus, isTrue);
+      expect(entry(tester).controller.text, paths.last);
+      expect(entry(tester).controller.selection.isCollapsed, isTrue);
+    }, variant: mac);
+
+    testWidgets('an empty result moves focus without changing the text', (
+      tester,
+    ) async {
+      await open(tester, archives: sources);
+      await press(tester, LogicalKeyboardKey.tab);
+      expect(entry(tester).focusNode.hasFocus, isFalse);
+      expect(entry(tester).controller.text, '/dest');
+      expect(find.byType(AppMenuPanel), findsNothing);
+    }, variant: mac);
+
+    testWidgets(
+      'a late result cannot replace edits, even after retyping the same prefix',
+      (tester) async {
+        final first = Completer<List<String>>();
+        final second = Completer<List<String>>();
+        var calls = 0;
+        await open(
+          tester,
+          archives: sources,
+          complete: (_) => calls++ == 0 ? first.future : second.future,
+        );
+        await tester.enterText(field, '/data/');
+        await press(tester, LogicalKeyboardKey.tab);
+        await press(tester, LogicalKeyboardKey.tab);
+        expect(calls, 1);
+        await tester.enterText(field, '/data/x');
+        await tester.enterText(field, '/data/');
+        await press(tester, LogicalKeyboardKey.tab);
+        expect(calls, 2);
+        second.complete(paths);
+        await tester.pumpAndSettle();
+        first.complete(['/data/old/']);
+        await tester.pumpAndSettle();
+        expect(entry(tester).controller.text, paths.first);
+        await tester.enterText(field, '/data/My projects');
+        await tester.pumpAndSettle();
+        expect(entry(tester).controller.text, '/data/My projects');
+        expect(find.byType(AppMenuPanel), findsNothing);
+      },
+      variant: mac,
+    );
+
+    testWidgets('a late result is ignored after focus left and returned', (
+      tester,
+    ) async {
+      final pending = Completer<List<String>>();
+      await open(tester, archives: sources, complete: (_) => pending.future);
+      await tester.enterText(field, '/data/');
+      await press(tester, LogicalKeyboardKey.tab);
+      final focus = entry(tester).focusNode;
+      focus.nextFocus();
+      await tester.pumpAndSettle();
+      expect(focus.hasFocus, isFalse);
+      focus.requestFocus();
+      await tester.pumpAndSettle();
+      pending.complete(paths);
+      await tester.pumpAndSettle();
+      expect(entry(tester).controller.text, '/data/');
+      expect(find.byType(AppMenuPanel), findsNothing);
+    }, variant: mac);
   });
 
   test('completions are the folders under the one typed into', () async {
